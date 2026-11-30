@@ -27,7 +27,6 @@ import {
   setGeometryGroupOpacity,
   setGeometryGroupShading,
   setGeometryGroupStyle,
-  setGeometryGroupSmoothEdgesVisible,
   setGeometryGroupSelection,
   switchCameraProjection,
 } from "../src/index.ts";
@@ -1080,7 +1079,7 @@ test("renders a depth-only face prepass before depth-tested edges", () => {
   disposeGroup(group);
 });
 
-test("classifies tangent shared boundaries as smooth and controls edge visibility", () => {
+test("renders tangent shared boundaries as regular edges", () => {
   const group = createGeometryGroup(
     [
       {
@@ -1097,61 +1096,13 @@ test("classifies tangent shared boundaries as smooth and controls edge visibilit
     "flat",
     0.5,
     1,
-    false,
   );
   const boundaries = getBoundaryLines(group);
-  const smoothBoundaries = boundaries.filter(
-    (boundary) => boundary.userData.isSmoothEdge,
-  );
-  const sharpBoundaries = boundaries.filter(
-    (boundary) => !boundary.userData.isSmoothEdge,
-  );
-
-  assert.equal(smoothBoundaries.length, 2);
-  assert.ok(smoothBoundaries.every((boundary) => !boundary.visible));
-  assert.ok(sharpBoundaries.every((boundary) => boundary.visible));
-
-  setGeometryGroupSmoothEdgesVisible(group, true);
-  assert.ok(smoothBoundaries.every((boundary) => boundary.visible));
-
-  setGeometryGroupEdgeThickness(group, 2.5);
-  assert.ok(
-    [...boundaries, ...getSelectionHighlights(group)].every(
-      (edge) => edge.material.linewidth === 2.5,
-    ),
-  );
-
-  setGeometryGroupEdgeThickness(group, 0);
-  assert.ok(
-    [...boundaries, ...getSelectionHighlights(group)].every(
-      (edge) => !edge.visible,
-    ),
-  );
+  assert.equal(boundaries.length, 2);
+  assert.ok(boundaries.every((boundary) => getEdgeVertexCount(boundary) === 6));
+  assert.ok(boundaries.every((boundary) => boundary.visible));
 
   disposeGroup(group);
-
-  const sharpGroup = createGeometryGroup(
-    [
-      {
-        faceIndex: 6,
-        positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
-        indices: new Uint32Array([0, 1, 2]),
-      },
-      {
-        faceIndex: 7,
-        positions: new Float32Array([1, 0, 0, 0, 0, 0, 1, 0, 1]),
-        indices: new Uint32Array([0, 1, 2]),
-      },
-    ],
-    "flat",
-    0.5,
-    1,
-    false,
-  );
-  const creaseBoundaries = getBoundaryLines(sharpGroup);
-  assert.ok(creaseBoundaries.every((edge) => !edge.userData.isSmoothEdge));
-  assert.ok(creaseBoundaries.every((edge) => edge.visible));
-  disposeGroup(sharpGroup);
 });
 
 test("highlights all faces in the supplied selection", () => {

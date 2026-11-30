@@ -265,22 +265,18 @@ export function createFaceGeometry(mesh: TriangleMesh): THREE.BufferGeometry {
 interface BoundaryEdge {
   start: number;
   end: number;
-  faceIndex: number;
-  normal: THREE.Vector3;
 }
 
 function createFaceBoundaryEdges(mesh: TriangleMesh): BoundaryEdge[] {
   const edges = new Map<string, { start: number; end: number; count: number }>();
-  const normals = new Map<string, THREE.Vector3>();
 
-  const addEdge = (start: number, end: number, normal: THREE.Vector3) => {
+  const addEdge = (start: number, end: number) => {
     const key = `${Math.min(start, end)}:${Math.max(start, end)}`;
     const edge = edges.get(key);
     if (edge) {
       edge.count += 1;
     } else {
       edges.set(key, { start, end, count: 1 });
-      normals.set(key, normal);
     }
   };
 
@@ -288,93 +284,22 @@ function createFaceBoundaryEdges(mesh: TriangleMesh): BoundaryEdge[] {
     const first = mesh.indices[index];
     const second = mesh.indices[index + 1];
     const third = mesh.indices[index + 2];
-    const firstOffset = first * 3;
-    const secondOffset = second * 3;
-    const thirdOffset = third * 3;
-    const normal = new THREE.Vector3(
-      mesh.positions[secondOffset] - mesh.positions[firstOffset],
-      mesh.positions[secondOffset + 1] - mesh.positions[firstOffset + 1],
-      mesh.positions[secondOffset + 2] - mesh.positions[firstOffset + 2],
-    ).cross(
-      new THREE.Vector3(
-        mesh.positions[thirdOffset] - mesh.positions[firstOffset],
-        mesh.positions[thirdOffset + 1] - mesh.positions[firstOffset + 1],
-        mesh.positions[thirdOffset + 2] - mesh.positions[firstOffset + 2],
-      ),
-    ).normalize();
-    addEdge(first, second, normal);
-    addEdge(second, third, normal);
-    addEdge(third, first, normal);
+    addEdge(first, second);
+    addEdge(second, third);
+    addEdge(third, first);
   }
 
   return [...edges.entries()]
     .filter(([, edge]) => edge.count === 1)
-    .map(([key, edge]) => ({
-      ...edge,
-      faceIndex: mesh.faceIndex,
-      normal: normals.get(key)!,
-    }));
+    .map(([, edge]) => edge);
 }
 
-function getBoundaryEdgeKey(
+function createFaceBoundaryGeometry(
   mesh: TriangleMesh,
-  edge: BoundaryEdge,
-): string {
-  const coordinates = [edge.start, edge.end].map((vertex) => {
-    const offset = vertex * 3;
-    return [
-      mesh.positions[offset],
-      mesh.positions[offset + 1],
-      mesh.positions[offset + 2],
-    ]
-      .map((coordinate) => Math.round(coordinate * 100_000))
-      .join(",");
-  });
-  coordinates.sort();
-  return coordinates.join(":");
-}
-
-function findSmoothBoundaryEdges(meshes: TriangleMesh[]): Set<string> {
-  const edgesByKey = new Map<string, BoundaryEdge[]>();
-  meshes.forEach((mesh) => {
-    for (const edge of createFaceBoundaryEdges(mesh)) {
-      const key = getBoundaryEdgeKey(mesh, edge);
-      const edges = edgesByKey.get(key) ?? [];
-      edges.push(edge);
-      edgesByKey.set(key, edges);
-    }
-  });
-
-  const smoothEdges = new Set<string>();
-  const tangentThreshold = Math.cos(THREE.MathUtils.degToRad(30));
-  for (const [key, edges] of edgesByKey) {
-    if (
-      edges.some((edge, index) =>
-        edges.slice(index + 1).some(
-          (other) =>
-            edge.faceIndex !== other.faceIndex &&
-            Math.abs(edge.normal.dot(other.normal)) >= tangentThreshold,
-        ),
-      )
-    ) {
-      smoothEdges.add(key);
-    }
-  }
-
-  return smoothEdges;
-}
-
-function createFaceBoundaryGeometries(
-  mesh: TriangleMesh,
-  smoothEdges: Set<string>,
-): Map<boolean, LineSegmentsGeometry> {
-  const positionsBySmoothness = new Map<boolean, number[]>([
-    [false, []],
-    [true, []],
-  ]);
-  for (const edge of createFaceBoundaryEdges(mesh)) {
-    const isSmooth = smoothEdges.has(getBoundaryEdgeKey(mesh, edge));
-    const positions = positionsBySmoothness.get(isSmooth)!;
+  edges: BoundaryEdge[],
+): LineSegmentsGeometry {
+  const positions: number[] = [];
+  for (const edge of edges) {
     for (const vertex of [edge.start, edge.end]) {
       const offset = vertex * 3;
       positions.push(
@@ -385,15 +310,7 @@ function createFaceBoundaryGeometries(
     }
   }
 
-  const geometries = new Map<boolean, LineSegmentsGeometry>();
-  for (const [isSmooth, positions] of positionsBySmoothness) {
-    if (positions.length === 0) continue;
-    geometries.set(
-      isSmooth,
-      new LineSegmentsGeometry().setPositions(positions),
-    );
-  }
-  return geometries;
+  return new LineSegmentsGeometry().setPositions(positions);
 }
 
 function getTopologicalEdges(meshes: TriangleMesh[]): Map<number, TopologicalEdge> {
@@ -433,32 +350,14 @@ function createLineSegmentsFromPolyline(positions: Float32Array): number[] {
   return segments;
 }
 
-function getTopologicalEdgeKeys(edge: TopologicalEdge): string[] {
-  const keys: string[] = [];
-  for (let offset = 0; offset + 5 < edge.positions.length; offset += 3) {
-    const coordinates = [offset, offset + 3].map((pointOffset) =>
-      [
-        edge.positions[pointOffset],
-        edge.positions[pointOffset + 1],
-        edge.positions[pointOffset + 2],
-      ].map((coordinate) => Math.round(coordinate * 100_000)).join(","),
-    );
-    coordinates.sort();
-    keys.push(coordinates.join(":"));
-  }
-  return keys;
-}
-
 function updateEdgeVisibility(
   object: THREE.Object3D,
   edgeThickness: number,
-  showSmoothEdges: boolean,
 ): void {
   const isSelectedHighlight = object.userData.isSelectionHighlight === true;
   object.visible =
     object.userData.isBodyHidden !== true &&
     edgeThickness > 0 &&
-    (!object.userData.isSmoothEdge || showSmoothEdges) &&
     (!isSelectedHighlight || object.userData.isSelected === true);
 }
 
@@ -471,14 +370,12 @@ export function createGeometryGroup(
   shadingMode: ShadingMode = "flat",
   opacity = DEFAULT_FACE_OPACITY,
   edgeThickness = 1,
-  showSmoothEdges = true,
 ): THREE.Group {
   const group = new THREE.Group();
   const clampedEdgeThickness = Math.max(
     Number.isFinite(edgeThickness) ? edgeThickness : 0,
     0,
   );
-  const smoothEdges = findSmoothBoundaryEdges(meshes);
   const topologicalEdges = getTopologicalEdges(meshes);
   const hasTopologicalEdgeGeometry = [...topologicalEdges.values()].some(
     (edge) => edge.positions.length >= 6,
@@ -494,10 +391,9 @@ export function createGeometryGroup(
     object.renderOrder = 1;
     group.add(object);
 
-    for (const [isSmooth, geometry] of createFaceBoundaryGeometries(
-      mesh,
-      smoothEdges,
-    )) {
+    const boundaryEdges = createFaceBoundaryEdges(mesh);
+    if (boundaryEdges.length > 0) {
+      const geometry = createFaceBoundaryGeometry(mesh, boundaryEdges);
       if (!hasTopologicalEdgeGeometry) {
         const boundary = new LineSegments2(
           geometry,
@@ -512,9 +408,8 @@ export function createGeometryGroup(
         boundary.userData.isEdgeLine = true;
         boundary.userData.faceIndex = mesh.faceIndex;
         boundary.userData.bodyIndex = bodyIndex;
-        boundary.userData.isSmoothEdge = isSmooth;
         boundary.renderOrder = 0;
-        updateEdgeVisibility(boundary, clampedEdgeThickness, showSmoothEdges);
+        updateEdgeVisibility(boundary, clampedEdgeThickness);
         group.add(boundary);
       }
 
@@ -531,11 +426,10 @@ export function createGeometryGroup(
       highlight.userData.isEdgeLine = true;
       highlight.userData.faceIndex = mesh.faceIndex;
       highlight.userData.bodyIndex = bodyIndex;
-      highlight.userData.isSmoothEdge = isSmooth;
       highlight.userData.isSelectionHighlight = true;
       highlight.userData.isSelected = false;
       highlight.renderOrder = 2;
-      updateEdgeVisibility(highlight, clampedEdgeThickness*1.5, showSmoothEdges);
+      updateEdgeVisibility(highlight, clampedEdgeThickness*1.5);
       group.add(highlight);
     }
   }
@@ -561,16 +455,13 @@ export function createGeometryGroup(
       line.userData.edgeIndex = edge.edgeIndex;
       line.userData.faceIndices = edge.faceIndices;
       line.userData.bodyIndex = edge.bodyIndex;
-      line.userData.isSmoothEdge = getTopologicalEdgeKeys(edge)
-        .some((key) => smoothEdges.has(key));
       line.renderOrder = 0;
-      updateEdgeVisibility(line, clampedEdgeThickness, showSmoothEdges);
+      updateEdgeVisibility(line, clampedEdgeThickness);
       group.add(line);
     }
   }
 
   group.userData.edgeThickness = clampedEdgeThickness;
-  group.userData.showSmoothEdges = showSmoothEdges;
   group.userData.faceColor = FACE_COLOR;
   group.userData.topologicalEdges = topologicalEdges;
   group.userData.edgeThicknessOverrides = new Map<number, number>();
@@ -855,11 +746,7 @@ export function setGeometryGroupEdgeThickness(
         !edgeIndices.includes(object.userData.edgeIndex)
       ) return;
       (object.material as LineMaterial).linewidth = clampedThickness;
-      updateEdgeVisibility(
-        object,
-        clampedThickness,
-        group.userData.showSmoothEdges !== false,
-      );
+      updateEdgeVisibility(object, clampedThickness);
     });
     setGeometryGroupEdgeSelection(
       group,
@@ -870,7 +757,6 @@ export function setGeometryGroupEdgeThickness(
 
   group.userData.edgeThickness = clampedThickness;
   overrides.clear();
-  const showSmoothEdges = group.userData.showSmoothEdges !== false;
   group.traverse((object) => {
     if (!(object instanceof THREE.Mesh) || !object.userData.isEdgeLine) return;
     const material = object.material as LineMaterial;
@@ -879,7 +765,7 @@ export function setGeometryGroupEdgeThickness(
       ? getSelectionHighlightThickness(clampedThickness)
       : clampedThickness;
     material.linewidth = newLineWidth;
-    updateEdgeVisibility(object, newLineWidth, showSmoothEdges);
+    updateEdgeVisibility(object, newLineWidth);
   });
 }
 
@@ -951,30 +837,9 @@ export function setGeometryGroupEdgeSelection(
     }
     highlight.userData.bodyIndex = highlightData.bodyIndex;
     highlight.renderOrder = 2;
-    updateEdgeVisibility(
-      highlight,
-      highlightData.thickness,
-      group.userData.showSmoothEdges !== false,
-    );
+    updateEdgeVisibility(highlight, highlightData.thickness);
     group.add(highlight);
   }
-}
-
-export function setGeometryGroupSmoothEdgesVisible(
-  group: THREE.Group,
-  showSmoothEdges: boolean,
-): void {
-  group.userData.showSmoothEdges = showSmoothEdges;
-  const edgeThickness = group.userData.edgeThickness ?? 1;
-  group.traverse((object) => {
-    if (!object.userData.isEdgeLine) return;
-    const objectThickness = object.userData.isEdgeSelectionHighlight
-      ? ((object as THREE.Mesh).material as LineMaterial).linewidth
-      : object.userData.isTopologicalEdgeLine
-        ? ((object as THREE.Mesh).material as LineMaterial).linewidth
-      : edgeThickness;
-    updateEdgeVisibility(object, objectThickness, showSmoothEdges);
-  });
 }
 
 export function setGeometryGroupHiddenBodies(
@@ -984,7 +849,6 @@ export function setGeometryGroupHiddenBodies(
   const hiddenBodies = new Set(bodyIndices);
   group.userData.hiddenBodies = hiddenBodies;
   const edgeThickness = group.userData.edgeThickness ?? 1;
-  const showSmoothEdges = group.userData.showSmoothEdges !== false;
   group.traverse((object) => {
     if (!(object instanceof THREE.Mesh)) return;
     const isHidden = hiddenBodies.has(object.userData.bodyIndex as number);
@@ -994,7 +858,7 @@ export function setGeometryGroupHiddenBodies(
         object.userData.isTopologicalEdgeLine
         ? (object.material as LineMaterial).linewidth
         : edgeThickness;
-      updateEdgeVisibility(object, objectThickness, showSmoothEdges);
+      updateEdgeVisibility(object, objectThickness);
     } else {
       object.visible = !isHidden;
     }
@@ -1038,7 +902,6 @@ export function setGeometryGroupSelection(
             ? ((object as THREE.Mesh).material as LineMaterial).linewidth
             : group.userData.edgeThickness ?? 1
           : Math.min(3,Math.max(1,group.userData.edgeThickness ?? 1)),
-        group.userData.showSmoothEdges !== false,
       );
       return;
     }
@@ -1289,7 +1152,6 @@ export function createStepRenderer(
   setViewState(state: ViewState): void;
   setShadingMode(shadingMode: ShadingMode): void;
   setEdgeThickness(edgeThickness: number, edgeIndices?: readonly number[]): void;
-  setShowSmoothEdges(showSmoothEdges: boolean): void;
   dispose(): void;
 } {
   const scene = new THREE.Scene();
@@ -1325,7 +1187,6 @@ export function createStepRenderer(
   let selectedEdgeIndices: readonly number[] = [];
   let edgeThickness = 1;
   let edgeDashSize = 0;
-  let showSmoothEdges = true;
   let animationFrame = 0;
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
@@ -1490,13 +1351,6 @@ export function createStepRenderer(
     }
   };
 
-  const setShowSmoothEdges = (nextShowSmoothEdges: boolean) => {
-    showSmoothEdges = nextShowSmoothEdges;
-    if (geometryGroup) {
-      setGeometryGroupSmoothEdgesVisible(geometryGroup, showSmoothEdges);
-    }
-  };
-
   const setSelectedFaces = (faceIndices: readonly number[]) => {
     selectedFaceIndices = [...faceIndices];
     if (geometryGroup) {
@@ -1601,7 +1455,6 @@ export function createStepRenderer(
       shadingMode,
       DEFAULT_FACE_OPACITY,
       edgeThickness,
-      showSmoothEdges,
     );
     geometryGroup.userData.edgeLineResolution = {
       width: Math.max(container.clientWidth, 1),
@@ -1662,7 +1515,6 @@ export function createStepRenderer(
     getEdgeDashSize,
     setFaceOpacity,
     setEdgeThickness,
-    setShowSmoothEdges,
     dispose() {
       window.cancelAnimationFrame(animationFrame);
       resizeObserver.disconnect();

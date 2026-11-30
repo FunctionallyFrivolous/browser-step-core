@@ -154,12 +154,6 @@ edgeDashValue.value = "Solid";
 edgeDashValue.textContent = edgeDashValue.value;
 edgeDashControl.append("Edge Dash", edgeDashSlider, edgeDashValue);
 
-const smoothEdgesControl = document.createElement("label");
-const smoothEdgesToggle = document.createElement("input");
-smoothEdgesToggle.type = "checkbox";
-smoothEdgesToggle.checked = true;
-smoothEdgesControl.append(smoothEdgesToggle, "Show smooth edges");
-
 const status = document.createElement("p");
 status.className = "status";
 status.setAttribute("aria-live", "polite");
@@ -219,7 +213,6 @@ controls.append(
   snapViewButton,
   saveViewButton,
   revertViewButton,
-  smoothEdgesControl,
 );
 
 app.append(viewer, controls);
@@ -485,10 +478,6 @@ edgeDashSlider.addEventListener("input", () => {
   if (faces.length === 0 && edges.length === 0) globalEdgeDashSize = size;
   updateEdgeDashControl();
 });
-smoothEdgesToggle.addEventListener("change", () => {
-  renderer.setShowSmoothEdges(smoothEdgesToggle.checked);
-});
-
 fileInput.addEventListener("change", async () => {
   const file = fileInput.files?.[0];
   if (!file) return;
