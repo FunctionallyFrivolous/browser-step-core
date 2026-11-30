@@ -154,11 +154,10 @@ edgeDashValue.value = "Solid";
 edgeDashValue.textContent = edgeDashValue.value;
 edgeDashControl.append("Edge Dash", edgeDashSlider, edgeDashValue);
 
-const smoothEdgesControl = document.createElement("label");
-const smoothEdgesToggle = document.createElement("input");
-smoothEdgesToggle.type = "checkbox";
-smoothEdgesToggle.checked = true;
-smoothEdgesControl.append(smoothEdgesToggle, "Show smooth edges");
+const selectSmoothEdgesButton = document.createElement("button");
+selectSmoothEdgesButton.type = "button";
+selectSmoothEdgesButton.textContent = "Select Smooth Edges";
+selectSmoothEdgesButton.disabled = true;
 
 const status = document.createElement("p");
 status.className = "status";
@@ -219,7 +218,7 @@ controls.append(
   snapViewButton,
   saveViewButton,
   revertViewButton,
-  smoothEdgesControl,
+  selectSmoothEdgesButton,
 );
 
 app.append(viewer, controls);
@@ -485,8 +484,20 @@ edgeDashSlider.addEventListener("input", () => {
   if (faces.length === 0 && edges.length === 0) globalEdgeDashSize = size;
   updateEdgeDashControl();
 });
-smoothEdgesToggle.addEventListener("change", () => {
-  renderer.setShowSmoothEdges(smoothEdgesToggle.checked);
+selectSmoothEdgesButton.addEventListener("click", () => {
+  const smoothEdges = renderer.getSmoothEdgeIndices();
+  if (smoothEdges.length === 0) return;
+  setSnapViewMode(false);
+  clearSelection();
+  selectionScope = "edge";
+  const edgeScopeInput = selectionScopeControl.querySelector<HTMLInputElement>('input[value="edge"]')!;
+  edgeScopeInput.checked = true;
+  tangentToggle.disabled = false;
+  renderer.setSelectionScope(selectionScope);
+  for (const edgeIndex of smoothEdges) selectedEdgeIndices.add(edgeIndex);
+  renderer.setSelectedEdges([...selectedEdgeIndices]);
+  updateSelectedEdgeControls(smoothEdges[0]);
+  updateSelectionStatus();
 });
 
 fileInput.addEventListener("change", async () => {
@@ -529,6 +540,7 @@ async function loadModel(name: string, readData: () => Promise<ArrayBuffer>): Pr
     hiddenBodies = new Set();
     updateBodyVisibilityControl();
     renderer.renderMeshes(meshes, style.state);
+    selectSmoothEdgesButton.disabled = renderer.getSmoothEdgeIndices().length === 0;
     updateEdgeDashControl();
     fitButton.disabled = false;
     snapViewButton.disabled = false;

@@ -757,6 +757,12 @@ export function getGeometryGroupEdgeStyle(
   };
 }
 
+export function getGeometryGroupSmoothEdgeIndices(group: THREE.Group): number[] {
+  return group.children
+    .filter((object) => object.userData.isTopologicalEdgeLine && object.userData.isSmoothEdge)
+    .map((object) => object.userData.edgeIndex as number);
+}
+
 export function setGeometryGroupEdgeColor(
   group: THREE.Group,
   color: number,
@@ -950,6 +956,8 @@ export function setGeometryGroupEdgeSelection(
       highlight.userData.edgeIndex = highlightData.edgeIndices[0];
     }
     highlight.userData.bodyIndex = highlightData.bodyIndex;
+    highlight.userData.isBodyHidden =
+      (group.userData.hiddenBodies as Set<number> | undefined)?.has(highlightData.bodyIndex) ?? false;
     highlight.renderOrder = 2;
     updateEdgeVisibility(
       highlight,
@@ -1271,6 +1279,7 @@ export function createStepRenderer(
   setSelectedFaces(faceIndices: readonly number[]): void;
   setSelectedEdges(edgeIndices: readonly number[]): void;
   getEdgeIndicesForFaces(faceIndices: readonly number[]): number[];
+  getSmoothEdgeIndices(): number[];
   setSelectionScope(scope: SelectionScope): void;
   setFacePickingOnly(enabled: boolean): void;
   setHiddenBodies(bodyIndices: readonly number[]): void;
@@ -1644,6 +1653,7 @@ export function createStepRenderer(
     setSelectedFaces,
     setSelectedEdges,
     getEdgeIndicesForFaces: getSelectedEdgeIndicesForFaces,
+    getSmoothEdgeIndices: () => geometryGroup ? getGeometryGroupSmoothEdgeIndices(geometryGroup) : [],
     setSelectionScope,
     setFacePickingOnly,
     setHiddenBodies,
