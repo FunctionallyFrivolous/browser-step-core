@@ -485,8 +485,7 @@ edgeDashSlider.addEventListener("input", () => {
   updateEdgeDashControl();
 });
 selectSmoothEdgesButton.addEventListener("click", () => {
-  const smoothEdges = renderer.getSmoothEdgeIndices();
-  if (smoothEdges.length === 0) return;
+  const smoothEdges = session.getSmoothEdges();
   setSnapViewMode(false);
   clearSelection();
   selectionScope = "edge";
@@ -496,7 +495,7 @@ selectSmoothEdgesButton.addEventListener("click", () => {
   renderer.setSelectionScope(selectionScope);
   for (const edgeIndex of smoothEdges) selectedEdgeIndices.add(edgeIndex);
   renderer.setSelectedEdges([...selectedEdgeIndices]);
-  updateSelectedEdgeControls(smoothEdges[0]);
+  if (smoothEdges.length > 0) updateSelectedEdgeControls(smoothEdges[0]);
   updateSelectionStatus();
 });
 
@@ -540,7 +539,7 @@ async function loadModel(name: string, readData: () => Promise<ArrayBuffer>): Pr
     hiddenBodies = new Set();
     updateBodyVisibilityControl();
     renderer.renderMeshes(meshes, style.state);
-    selectSmoothEdgesButton.disabled = renderer.getSmoothEdgeIndices().length === 0;
+    selectSmoothEdgesButton.disabled = false;
     updateEdgeDashControl();
     fitButton.disabled = false;
     snapViewButton.disabled = false;

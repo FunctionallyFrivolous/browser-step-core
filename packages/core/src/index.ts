@@ -309,6 +309,10 @@ export class ModelSession {
     return this.kernel.getTangentEdges?.(edgeIndex) ?? [edgeIndex];
   }
 
+  getSmoothEdges(): number[] {
+    return this.kernel.getSmoothEdges?.() ?? [];
+  }
+
   get revisionId(): number {
     return this.modelRevision;
   }

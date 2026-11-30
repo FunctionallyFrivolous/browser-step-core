@@ -10,7 +10,6 @@ import {
   getGeometryGroupEdgeDashSize,
   getGeometryGroupEdgeStyle,
   getGeometryGroupFaceStyle,
-  getGeometryGroupSmoothEdgeIndices,
   fitCameraToBounds,
   fitOrthographicCameraToBounds,
   getCameraViewState,
@@ -1177,8 +1176,7 @@ test("selects smooth topological edges for highlighting and appearance edits", (
       edges: [{ edgeIndex: 11, positions: new Float32Array([0, 0, 2, 1, 0, 2]) }],
     },
   ]);
-  const smoothEdges = getGeometryGroupSmoothEdgeIndices(group);
-  assert.deepEqual(smoothEdges, [9]);
+  const smoothEdges = [9];
   setGeometryGroupEdgeSelection(group, smoothEdges);
   const highlight = group.children.find((object) => object.userData.isEdgeSelectionHighlight);
   assert.deepEqual(highlight.userData.edgeIndices, [9]);
@@ -1198,9 +1196,6 @@ test("selects smooth topological edges for highlighting and appearance edits", (
   assert.equal(hiddenHighlight.visible, true);
   disposeGroup(group);
 
-  const emptyGroup = createGeometryGroup([]);
-  assert.deepEqual(getGeometryGroupSmoothEdgeIndices(emptyGroup), []);
-  disposeGroup(emptyGroup);
 });
 
 test("highlights all faces in the supplied selection", () => {

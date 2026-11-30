@@ -757,12 +757,6 @@ export function getGeometryGroupEdgeStyle(
   };
 }
 
-export function getGeometryGroupSmoothEdgeIndices(group: THREE.Group): number[] {
-  return group.children
-    .filter((object) => object.userData.isTopologicalEdgeLine && object.userData.isSmoothEdge)
-    .map((object) => object.userData.edgeIndex as number);
-}
-
 export function setGeometryGroupEdgeColor(
   group: THREE.Group,
   color: number,
@@ -1279,7 +1273,6 @@ export function createStepRenderer(
   setSelectedFaces(faceIndices: readonly number[]): void;
   setSelectedEdges(edgeIndices: readonly number[]): void;
   getEdgeIndicesForFaces(faceIndices: readonly number[]): number[];
-  getSmoothEdgeIndices(): number[];
   setSelectionScope(scope: SelectionScope): void;
   setFacePickingOnly(enabled: boolean): void;
   setHiddenBodies(bodyIndices: readonly number[]): void;
@@ -1653,7 +1646,6 @@ export function createStepRenderer(
     setSelectedFaces,
     setSelectedEdges,
     getEdgeIndicesForFaces: getSelectedEdgeIndicesForFaces,
-    getSmoothEdgeIndices: () => geometryGroup ? getGeometryGroupSmoothEdgeIndices(geometryGroup) : [],
     setSelectionScope,
     setFacePickingOnly,
     setHiddenBodies,

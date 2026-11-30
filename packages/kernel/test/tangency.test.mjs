@@ -139,6 +139,9 @@ test("normalizes differently parameterized pcurves without modifying the loaded 
   const oc = kernel.oc;
   const { edge, face } = reparameterizeSharedEdge(kernel);
   try {
+    const meshes = kernel.getTessellation();
+    const secondFaceEdges = new Set(meshes[1].edges.map((item) => item.edgeIndex));
+    const sharedEdge = meshes[0].edges.find((item) => secondFaceEdges.has(item.edgeIndex)).edgeIndex;
     const snapshot = () => {
       const curve = new oc.BRepAdaptor_Curve2d(edge, face);
       try {
@@ -150,6 +153,7 @@ test("normalizes differently parameterized pcurves without modifying the loaded 
     const before = snapshot();
     assert.deepEqual(before.slice(0, 2), [0, 6]);
     assert.deepEqual(kernel.getTangentFaces(0), [0, 1, 2]);
+    assert.ok(kernel.getSmoothEdges().includes(sharedEdge));
     assert.equal(oc.BRep_Tool.SameParameter(edge), false);
     assert.deepEqual(snapshot(), before);
   } finally { face.delete(); edge.delete(); }
@@ -163,6 +167,15 @@ test("curved BRep face and edge chains are transitive and use tessellation indic
   const meshes = kernel.getTessellation();
   assert.equal(meshes.length, 3);
   for (const face of meshes) assert.deepEqual(kernel.getTangentFaces(face.faceIndex), [0, 1, 2]);
+  const expectedSmooth = meshes.flatMap((face, index) =>
+    face.edges.filter((edge) => meshes.slice(index + 1).some((other) =>
+      other.edges.some((candidate) => candidate.edgeIndex === edge.edgeIndex),
+    )).map((edge) => edge.edgeIndex),
+  ).sort((a, b) => a - b);
+  assert.equal(expectedSmooth.length, 2);
+  assert.deepEqual(kernel.getSmoothEdges(), expectedSmooth);
+  kernel.getSmoothEdges().pop();
+  assert.deepEqual(kernel.getSmoothEdges(), expectedSmooth);
 
   const edges = new Map(meshes.flatMap((m) => m.edges.map((e) => [e.edgeIndex, e])));
   const bottomArcs = [...edges.values()].filter(({ positions }) =>
@@ -181,6 +194,7 @@ test("curved BRep face and edge chains are transitive and use tessellation indic
 
   const cube = await readFile(new URL("./fixtures/sample.step", import.meta.url));
   await kernel.loadStep(cube);
+  assert.deepEqual(kernel.getSmoothEdges(), []);
   for (let i = 0; i < 6; i++) assert.deepEqual(kernel.getTangentFaces(i), [i]);
   for (const i of new Set(kernel.getTessellation().flatMap((m) => m.edges.map((e) => e.edgeIndex)))) {
     assert.deepEqual(kernel.getTangentEdges(i), [i]);
@@ -191,6 +205,7 @@ test("queries reject missing models and invalid topology indices", async () => {
   const kernel = new LibcascadeKernel();
   assert.throws(() => kernel.getTangentFaces(0), /No STEP geometry/);
   assert.throws(() => kernel.getTangentEdges(0), /No STEP geometry/);
+  assert.throws(() => kernel.getSmoothEdges(), /No STEP geometry/);
   await kernel.loadStep(await readFile(new URL("./fixtures/sample.step", import.meta.url)));
   for (const index of [-1, 6, 0.5, NaN]) assert.throws(() => kernel.getTangentFaces(index), RangeError);
   for (const index of [-1, 12, 0.5, NaN]) assert.throws(() => kernel.getTangentEdges(index), RangeError);

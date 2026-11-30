@@ -100,7 +100,9 @@ function surfaceSample(
   } finally { dv.delete(); du.delete(); p.delete(); }
 }
 
-export function tangentFaces(oc: OpenCascadeInstance, shape: TopoDS_Shape): number[][] {
+export function tangentFaces(
+  oc: OpenCascadeInstance, shape: TopoDS_Shape,
+): { graph: number[][]; smoothEdges: number[] } {
   const map = new oc.NCollection_IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher();
   try {
     oc.TopExp.MapShapes(shape, oc.TopAbs_ShapeEnum.TopAbs_EDGE, map);
@@ -124,6 +126,7 @@ export function tangentFaces(oc: OpenCascadeInstance, shape: TopoDS_Shape): numb
         try {
           oc.BRepLib.SameParameter(copy, 1e-7, false);
           verifyFaceOrder(oc, shape, copy, copier);
+          verifyEdgeOrder(oc, shape, copy, copier);
           return buildFaceGraph(oc, copy);
         } finally { copy.delete(); }
       } finally { copier.delete(); }
@@ -132,6 +135,28 @@ export function tangentFaces(oc: OpenCascadeInstance, shape: TopoDS_Shape): numb
       return buildFaceGraph(oc, shape);
     }
   } finally { map.delete(); }
+}
+
+function verifyEdgeOrder(
+  oc: OpenCascadeInstance, original: TopoDS_Shape, copy: TopoDS_Shape,
+  copier: InstanceType<OpenCascadeInstance["BRepBuilderAPI_Copy"]>,
+): void {
+  const a = new oc.NCollection_IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher();
+  const b = new oc.NCollection_IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher();
+  try {
+    oc.TopExp.MapShapes(original, oc.TopAbs_ShapeEnum.TopAbs_EDGE, a);
+    oc.TopExp.MapShapes(copy, oc.TopAbs_ShapeEnum.TopAbs_EDGE, b);
+    if (a.Extent() !== b.Extent()) throw new Error("Copied edge count changed.");
+    for (let i = 1; i <= a.Extent(); i++) {
+      const source = a.FindKey(i), target = b.FindKey(i);
+      try {
+        const mapped = copier.ModifiedShape(source);
+        try {
+          if (!mapped.IsSame(target)) throw new Error("Copied edge order changed.");
+        } finally { mapped.delete(); }
+      } finally { target.delete(); source.delete(); }
+    }
+  } finally { b.delete(); a.delete(); }
 }
 
 function verifyFaceOrder(
@@ -155,7 +180,9 @@ function verifyFaceOrder(
   } finally { b.delete(); a.delete(); }
 }
 
-function buildFaceGraph(oc: OpenCascadeInstance, shape: TopoDS_Shape): number[][] {
+function buildFaceGraph(
+  oc: OpenCascadeInstance, shape: TopoDS_Shape,
+): { graph: number[][]; smoothEdges: number[] } {
   const edgeMap = new oc.NCollection_IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher();
   const faces: TopoDS_Face[] = [];
   const incidents: Incident[][] = [];
@@ -184,17 +211,21 @@ function buildFaceGraph(oc: OpenCascadeInstance, shape: TopoDS_Shape): number[][
       }
     } finally { explorer.delete(); }
     const graph = faces.map(() => [] as number[]);
-    for (const group of incidents) {
+    const smoothEdges: number[] = [];
+    for (const [edgeIndex, group] of incidents.entries()) {
       if (!group) continue;
+      let isSmooth = false;
       for (let i = 0; i < group.length; i++) {
         for (let j = i + 1; j < group.length; j++) {
           if (group[i].index !== group[j].index && facePairTangent(oc, group[i], group[j], faces)) {
             connect(graph, group[i].index, group[j].index);
+            isSmooth = true;
           }
         }
       }
+      if (isSmooth) smoothEdges.push(edgeIndex);
     }
-    return graph;
+    return { graph, smoothEdges };
   } finally {
     for (const group of incidents) for (const incident of group ?? []) incident.edge.delete();
     for (const face of faces) face.delete();
