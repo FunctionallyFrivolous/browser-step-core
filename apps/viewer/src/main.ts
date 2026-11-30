@@ -100,6 +100,31 @@ outlineButton.type = "button";
 outlineButton.textContent = "Show Outline";
 outlineButton.disabled = true;
 
+// Temporary troubleshooting controls for outline render state.
+const outlineDebugControl = document.createElement("fieldset");
+const outlineDebugLegend = document.createElement("legend");
+outlineDebugLegend.textContent = "Outline debug";
+const outlineDepthTestToggle = document.createElement("input");
+outlineDepthTestToggle.type = "checkbox";
+const outlineDepthWriteToggle = document.createElement("input");
+outlineDepthWriteToggle.type = "checkbox";
+const outlineRenderOrderInput = document.createElement("input");
+outlineRenderOrderInput.type = "number";
+outlineRenderOrderInput.step = "1";
+outlineRenderOrderInput.value = "0";
+const outlineDepthTestLabel = document.createElement("label");
+outlineDepthTestLabel.append(outlineDepthTestToggle, "depthTest");
+const outlineDepthWriteLabel = document.createElement("label");
+outlineDepthWriteLabel.append(outlineDepthWriteToggle, "depthWrite");
+const outlineRenderOrderLabel = document.createElement("label");
+outlineRenderOrderLabel.append("renderOrder", outlineRenderOrderInput);
+outlineDebugControl.append(
+  outlineDebugLegend,
+  outlineDepthTestLabel,
+  outlineDepthWriteLabel,
+  outlineRenderOrderLabel,
+);
+
 const edgeColorControl = document.createElement("label");
 const edgeColorInput = document.createElement("input");
 edgeColorInput.type = "color";
@@ -211,6 +236,7 @@ controls.append(
   selectionScopeControl,
   hideBodiesButton,
   outlineButton,
+  outlineDebugControl,
   faceColorControl,
   edgeColorControl,
   backgroundColorControl,
@@ -428,6 +454,17 @@ function updateOutlineControl(): void {
   const allShown = targets.length > 0 && targets.every((bodyIndex) => outlined.has(bodyIndex));
   outlineButton.textContent = allShown ? "Hide Outline" : "Show Outline";
   outlineButton.disabled = targets.length === 0;
+}
+
+function applyOutlineDebug(): void {
+  renderer.setOutlineDebug({
+    depthTest: outlineDepthTestToggle.checked,
+    depthWrite: outlineDepthWriteToggle.checked,
+    renderOrder: Number(outlineRenderOrderInput.value) || 0,
+  });
+}
+for (const input of [outlineDepthTestToggle, outlineDepthWriteToggle, outlineRenderOrderInput]) {
+  input.addEventListener("input", applyOutlineDebug);
 }
 
 outlineButton.addEventListener("click", () => {

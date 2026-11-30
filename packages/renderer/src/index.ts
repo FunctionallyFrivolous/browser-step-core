@@ -4,7 +4,7 @@ import { TrackballControls } from "three/addons/controls/TrackballControls.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
-import { BodySilhouettePass, type BodyOutlineStyle } from "./body-silhouette.ts";
+import { BodySilhouettePass, type BodyOutlineStyle, type OutlineDebugSettings } from "./body-silhouette.ts";
 import type { CameraProjection, StyleState, ViewState } from "@browser-step/core";
 
 export interface TriangleMesh {
@@ -1396,6 +1396,7 @@ export function createStepRenderer(
   setBodyOutlines(bodyIndices: readonly number[], visible: boolean): void;
   getBodyOutlines(): number[];
   setBodyOutlineStyle(style: Partial<BodyOutlineStyle>, bodyIndices: readonly number[]): void;
+  setOutlineDebug(settings: Partial<OutlineDebugSettings>): void;
   setStyleState(style: StyleState): void;
   setBackgroundColor(color: number): void;
   setFaceColor(color: number, faceIndices: readonly number[]): void;
@@ -1782,6 +1783,14 @@ export function createStepRenderer(
     setBodyOutlines,
     getBodyOutlines,
     setBodyOutlineStyle,
+    setOutlineDebug: (settings) => {
+      const debug = silhouettePass.outlineDebug;
+      if (settings.depthTest !== undefined) debug.depthTest = settings.depthTest;
+      if (settings.depthWrite !== undefined) debug.depthWrite = settings.depthWrite;
+      if (settings.renderOrder !== undefined && Number.isFinite(settings.renderOrder)) {
+        debug.renderOrder = settings.renderOrder;
+      }
+    },
     fitToView,
     setProjection,
     setOrbitMode,

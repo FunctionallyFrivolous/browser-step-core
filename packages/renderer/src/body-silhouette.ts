@@ -8,6 +8,13 @@ export interface BodyOutlineStyle {
 
 const MAX_OUTLINE_RADIUS = 6;
 
+// Temporary troubleshooting settings for the outline overlay.
+export interface OutlineDebugSettings {
+  depthTest: boolean;
+  depthWrite: boolean;
+  renderOrder: number;
+}
+
 function createDepthTarget(): THREE.WebGLRenderTarget {
   const target = new THREE.WebGLRenderTarget(1, 1, {
     minFilter: THREE.NearestFilter,
@@ -87,6 +94,7 @@ export class BodySilhouettePass {
         if (useDepth > 0.5 && texture2D(sceneDepth, vUv).r < nearest - 0.0001) discard;
         if (dashSize > 0.0 && mod(gl_FragCoord.x + gl_FragCoord.y, dashSize * 2.0) > dashSize) discard;
         gl_FragColor = vec4(color, 1.0);
+        gl_FragDepth = nearest;
       }
     `,
     transparent: true,
@@ -99,8 +107,11 @@ export class BodySilhouettePass {
     Array<{ source: THREE.Mesh; mask: THREE.Mesh; outlineMask: THREE.Mesh; depth: THREE.Mesh }>
   >();
 
+  private readonly overlayMesh = new THREE.Mesh(this.overlayGeometry, this.overlayMaterial);
+  readonly outlineDebug: OutlineDebugSettings = { depthTest: false, depthWrite: false, renderOrder: 0 };
+
   constructor() {
-    this.overlayScene.add(new THREE.Mesh(this.overlayGeometry, this.overlayMaterial));
+    this.overlayScene.add(this.overlayMesh);
   }
 
   setSize(width: number, height: number): void {
@@ -158,6 +169,9 @@ export class BodySilhouettePass {
         renderer.render(this.depthScene, camera);
         this.depthScene.clear();
         uniforms.useDepth.value = 1;
+        this.overlayMaterial.depthTest = this.outlineDebug.depthTest;
+        this.overlayMaterial.depthWrite = this.outlineDebug.depthWrite;
+        this.overlayMesh.renderOrder = this.outlineDebug.renderOrder;
         for (const [bodyIndex, style] of outlinedBodies) {
           uniforms.color.value.set(style.color);
           uniforms.dashSize.value = style.dashSize * pixelRatio;
@@ -166,6 +180,9 @@ export class BodySilhouettePass {
         }
       }
       uniforms.useDepth.value = 0;
+      this.overlayMaterial.depthTest = false;
+      this.overlayMaterial.depthWrite = false;
+      this.overlayMesh.renderOrder = 0;
       uniforms.color.value.set(0xff0000);
       uniforms.dashSize.value = 0;
       uniforms.radius.value =
