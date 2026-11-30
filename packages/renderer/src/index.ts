@@ -1028,13 +1028,34 @@ export function setGeometryGroupHiddenBodies(
   group: THREE.Group,
   bodyIndices: ReadonlySet<number>,
 ): void {
+  const previouslyHiddenBodies = group.userData.hiddenBodies as Set<number> | undefined;
   const hiddenBodies = new Set(bodyIndices);
   group.userData.hiddenBodies = hiddenBodies;
   const edgeThickness = group.userData.edgeThickness ?? 1;
   const showSmoothEdges = group.userData.showSmoothEdges !== false;
   group.traverse((object) => {
     if (!(object instanceof THREE.Mesh)) return;
-    const isHidden = hiddenBodies.has(object.userData.bodyIndex as number);
+    const bodyIndex = object.userData.bodyIndex as number;
+    const wasHidden = previouslyHiddenBodies?.has(bodyIndex) ?? false;
+    const isHidden = hiddenBodies.has(bodyIndex);
+    if (!object.userData.isEdgeLine && isHidden && !wasHidden) {
+      object.userData.hiddenFaceColor =
+        object.userData.isSelected
+          ? object.userData.faceColor ??
+            object.userData.selectionBaseFaceColor ??
+            group.userData.faceColor ??
+            FACE_COLOR
+          : object.userData.faceColor ??
+            (Array.isArray(object.material)
+              ? undefined
+              : "color" in object.material
+                ? object.material.color.getHex()
+                : undefined) ??
+            group.userData.faceColor ??
+            FACE_COLOR;
+    } else if (!object.userData.isEdgeLine && !isHidden && wasHidden) {
+      delete object.userData.hiddenFaceColor;
+    }
     object.userData.isBodyHidden = isHidden;
     if (object.userData.isEdgeLine) {
       const objectThickness = object.userData.isSelectionHighlight ||
@@ -1096,13 +1117,22 @@ export function setGeometryGroupSelection(
     const material = object.material as
       | THREE.MeshBasicMaterial
       | THREE.MeshStandardMaterial;
-    object.userData.isSelected = selectedFaceIndices.has(object.userData.faceIndex);
+    const isSelected = selectedFaceIndices.has(object.userData.faceIndex);
+    if (isSelected && !object.userData.isSelected) {
+      object.userData.selectionBaseFaceColor = material.color.getHex();
+    }
+    object.userData.isSelected = isSelected;
     object.userData.isSelectionColorApplied = false;
     material.color.set(
-      object.userData.isSelected
+      isSelected
         ? SELECTED_FACE_COLOR
-        : object.userData.faceColor ?? group.userData.faceColor ?? FACE_COLOR,
+        : object.userData.hiddenFaceColor ??
+          object.userData.faceColor ??
+          object.userData.selectionBaseFaceColor ??
+          group.userData.faceColor ??
+          FACE_COLOR,
     );
+    if (!isSelected) delete object.userData.selectionBaseFaceColor;
   });
 }
 

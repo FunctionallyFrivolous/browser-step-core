@@ -524,6 +524,32 @@ test("hides bodies without affecting other bodies or edge visibility settings", 
   disposeGroup(group);
 });
 
+test("keeps a hidden face color unchanged after repeated hide and show cycles", () => {
+  const group = createGeometryGroup([4, 5].map((faceIndex) => ({
+    faceIndex,
+    bodyIndex: faceIndex - 4,
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+    indices: new Uint32Array([0, 1, 2]),
+  })));
+  const hiddenFace = group.children.find((child) => child.userData.faceIndex === 5);
+  const originalColor = hiddenFace.material.color.getHex();
+
+  setGeometryGroupHiddenBodies(group, new Set([1]));
+  setGeometryGroupFaceColor(group, 0x123456, new Set());
+  setGeometryGroupStyle(group, { faceColor: 0x123456, opacity: 0.5, visible: true });
+  setGeometryGroupHiddenBodies(group, new Set());
+  assert.equal(hiddenFace.material.color.getHex(), originalColor);
+
+  setGeometryGroupSelection(group, new Set([5]));
+  setGeometryGroupHiddenBodies(group, new Set([1]));
+  setGeometryGroupSelection(group, new Set());
+  setGeometryGroupHiddenBodies(group, new Set());
+  assert.equal(hiddenFace.material.color.getHex(), originalColor);
+  setGeometryGroupStyle(group, { faceColor: 0xabcdef, opacity: 0.5, visible: true });
+  assert.equal(hiddenFace.material.color.getHex(), 0xabcdef);
+  disposeGroup(group);
+});
+
 test("switches between flat and original shading while preserving selection", () => {
   const group = createGeometryGroup([
     {
