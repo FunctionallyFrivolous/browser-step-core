@@ -4,7 +4,7 @@ import { TrackballControls } from "three/addons/controls/TrackballControls.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
-import { BodySilhouettePass } from "./body-silhouette.ts";
+import { BodySilhouettePass, type BodyOutlineStyle } from "./body-silhouette.ts";
 import type { CameraProjection, StyleState, ViewState } from "@browser-step/core";
 
 export interface TriangleMesh {
@@ -1069,6 +1069,48 @@ export function setGeometryGroupHiddenBodies(
   });
 }
 
+const DEFAULT_BODY_OUTLINE_STYLE: BodyOutlineStyle = { color: 0x000000, thickness: 1, dashSize: 0 };
+
+export function setGeometryGroupBodyOutlines(
+  group: THREE.Group,
+  bodyIndices: readonly number[],
+  visible: boolean,
+): void {
+  const outlines = (group.userData.bodyOutlines ??= new Map<number, BodyOutlineStyle>()) as
+    Map<number, BodyOutlineStyle>;
+  for (const bodyIndex of bodyIndices) {
+    if (!visible) outlines.delete(bodyIndex);
+    else if (!outlines.has(bodyIndex)) outlines.set(bodyIndex, { ...DEFAULT_BODY_OUTLINE_STYLE });
+  }
+}
+
+export function getGeometryGroupBodyOutlines(group: THREE.Group): number[] {
+  return [...((group.userData.bodyOutlines as Map<number, BodyOutlineStyle> | undefined)?.keys() ?? [])];
+}
+
+export function setGeometryGroupBodyOutlineStyle(
+  group: THREE.Group,
+  style: Partial<BodyOutlineStyle>,
+  bodyIndices: readonly number[],
+): void {
+  const outlines = group.userData.bodyOutlines as Map<number, BodyOutlineStyle> | undefined;
+  if (!outlines) return;
+  const hiddenBodies = group.userData.hiddenBodies as Set<number> | undefined;
+  for (const bodyIndex of bodyIndices) {
+    const current = outlines.get(bodyIndex);
+    if (!current || hiddenBodies?.has(bodyIndex)) continue;
+    const next = { ...current };
+    if (style.color !== undefined) next.color = style.color;
+    if (style.thickness !== undefined && Number.isFinite(style.thickness)) {
+      next.thickness = Math.max(style.thickness, 0);
+    }
+    if (style.dashSize !== undefined && Number.isFinite(style.dashSize)) {
+      next.dashSize = Math.max(style.dashSize, 0);
+    }
+    outlines.set(bodyIndex, next);
+  }
+}
+
 export function setGeometryGroupSelection(
   group: THREE.Group,
   selectedFaceIndices: ReadonlySet<number>,
@@ -1351,6 +1393,9 @@ export function createStepRenderer(
   setSelectionScope(scope: SelectionScope): void;
   setFacePickingOnly(enabled: boolean): void;
   setHiddenBodies(bodyIndices: readonly number[]): void;
+  setBodyOutlines(bodyIndices: readonly number[], visible: boolean): void;
+  getBodyOutlines(): number[];
+  setBodyOutlineStyle(style: Partial<BodyOutlineStyle>, bodyIndices: readonly number[]): void;
   setStyleState(style: StyleState): void;
   setBackgroundColor(color: number): void;
   setFaceColor(color: number, faceIndices: readonly number[]): void;
@@ -1617,6 +1662,16 @@ export function createStepRenderer(
     }
   };
 
+  const setBodyOutlines = (bodyIndices: readonly number[], visible: boolean) => {
+    if (geometryGroup) setGeometryGroupBodyOutlines(geometryGroup, bodyIndices, visible);
+  };
+
+  const getBodyOutlines = () => geometryGroup ? getGeometryGroupBodyOutlines(geometryGroup) : [];
+
+  const setBodyOutlineStyle = (style: Partial<BodyOutlineStyle>, bodyIndices: readonly number[]) => {
+    if (geometryGroup) setGeometryGroupBodyOutlineStyle(geometryGroup, style, bodyIndices);
+  };
+
   const handleCanvasClick = (event: MouseEvent) => {
     if (pointerGestures.consumeDrag()) return;
     if (!geometryGroup) return;
@@ -1724,6 +1779,9 @@ export function createStepRenderer(
     setSelectionScope,
     setFacePickingOnly,
     setHiddenBodies,
+    setBodyOutlines,
+    getBodyOutlines,
+    setBodyOutlineStyle,
     fitToView,
     setProjection,
     setOrbitMode,

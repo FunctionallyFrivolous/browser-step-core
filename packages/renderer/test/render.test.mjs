@@ -23,6 +23,9 @@ import {
   setGeometryGroupEdgeThickness,
   setGeometryGroupEdgeSelection,
   setGeometryGroupFaceColor,
+  setGeometryGroupBodyOutlines,
+  getGeometryGroupBodyOutlines,
+  setGeometryGroupBodyOutlineStyle,
   setGeometryGroupHiddenBodies,
   setGeometryGroupOpacity,
   setGeometryGroupShading,
@@ -1758,4 +1761,45 @@ test("widens the orthographic vertical span for a portrait viewport", () => {
   const radius = bounds.getBoundingSphere(new THREE.Sphere()).radius;
   assert.ok(Math.abs(camera.right - camera.left - radius * 2.3) < 1e-10);
   assert.ok(Math.abs(camera.top - camera.bottom - radius * 4.6) < 1e-10);
+});
+
+test("body outlines default to black, follow style edits and skip hidden bodies", () => {
+  const group = createGeometryGroup([
+    { faceIndex: 0, bodyIndex: 1, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) },
+    { faceIndex: 1, bodyIndex: 2, positions: new Float32Array([0, 0, 1, 1, 0, 1, 0, 1, 1]), indices: new Uint32Array([0, 1, 2]) },
+  ]);
+  setGeometryGroupBodyOutlines(group, [1, 2], true);
+  assert.deepEqual(getGeometryGroupBodyOutlines(group), [1, 2]);
+  setGeometryGroupBodyOutlineStyle(group, { color: 0x00ff00, thickness: 3, dashSize: 2 }, [1]);
+  const outlines = group.userData.bodyOutlines;
+  assert.deepEqual(outlines.get(1), { color: 0x00ff00, thickness: 3, dashSize: 2 });
+  assert.deepEqual(outlines.get(2), { color: 0, thickness: 1, dashSize: 0 });
+  setGeometryGroupBodyOutlines(group, [1], false);
+  setGeometryGroupBodyOutlineStyle(group, { color: 0xff }, [1]);
+  assert.deepEqual(getGeometryGroupBodyOutlines(group), [2]);
+  setGeometryGroupHiddenBodies(group, new Set([2]));
+  setGeometryGroupBodyOutlineStyle(group, { color: 0xff }, [2]);
+  assert.equal(outlines.get(2).color, 0);
+
+  const pass = new BodySilhouettePass();
+  pass.setGroup(group);
+  const renders = [];
+  let target = null;
+  const renderer = {
+    getRenderTarget: () => target,
+    setRenderTarget: (v) => { target = v; },
+    getClearColor: (v) => v,
+    getClearAlpha: () => 1,
+    setClearColor: () => {},
+    clear: () => {},
+    render: (scene) => renders.push(scene.children.length),
+  };
+  const camera = new THREE.PerspectiveCamera();
+  pass.render(renderer, camera, 1);
+  assert.equal(renders.length, 0);
+  setGeometryGroupHiddenBodies(group, new Set());
+  pass.render(renderer, camera, 1);
+  assert.equal(renders.length, 3);
+  pass.dispose();
+  disposeGroup(group);
 });
