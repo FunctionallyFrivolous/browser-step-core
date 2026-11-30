@@ -898,6 +898,67 @@ test("colors selected edges, faces and bodies, or edges on visible bodies", () =
   disposeGroup(group);
 });
 
+test("does not apply face or edge style changes to hidden bodies", () => {
+  const edge = (edgeIndex, z) => ({
+    edgeIndex,
+    positions: new Float32Array([0, 0, z, 1, 0, z, 3, 0, z]),
+  });
+  const group = createGeometryGroup([
+    { faceIndex: 0, bodyIndex: 0, edges: [edge(10, 0)] },
+    { faceIndex: 1, bodyIndex: 1, edges: [edge(20, 1)] },
+  ].map((mesh) => ({
+    ...mesh,
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+    indices: new Uint32Array([0, 1, 2]),
+  })));
+  const faces = group.children.filter(
+    (child) => child instanceof THREE.Mesh && !child.userData.isEdgeLine,
+  );
+  const edges = group.children.filter((child) => child.userData.isTopologicalEdgeLine);
+  const face = (bodyIndex) => faces.find((item) => item.userData.bodyIndex === bodyIndex);
+  const edgeLine = (edgeIndex) => edges.find((item) => item.userData.edgeIndex === edgeIndex);
+
+  setGeometryGroupStyle(group, { faceColor: 0x123456, opacity: 0.75, visible: true });
+  setGeometryGroupHiddenBodies(group, new Set([1]));
+
+  setGeometryGroupFaceColor(group, 0xabcdef, new Set());
+  setGeometryGroupFaceColor(group, 0x654321, new Set([0, 1]));
+  assert.equal(face(0).material.color.getHex(), 0x654321);
+  assert.equal(face(1).material.color.getHex(), 0x123456);
+
+  setGeometryGroupOpacity(group, 0.4);
+  setGeometryGroupOpacity(group, 0.2, new Set([0, 1]));
+  assert.equal(face(0).material.opacity, 0.2);
+  assert.equal(face(1).material.opacity, 0.75);
+  setGeometryGroupOpacity(group, 0.4);
+  setGeometryGroupStyle(group, { faceColor: 0xabcdef, opacity: 0.5, visible: true });
+  assert.equal(face(0).material.opacity, 0.5);
+  assert.equal(face(1).material.opacity, 0.75);
+  assert.equal(face(1).material.color.getHex(), 0x123456);
+
+  setGeometryGroupEdgeColor(group, 0xabcdef, [], [10, 20]);
+  assert.equal(edgeLine(10).material.color.getHex(), 0xabcdef);
+  assert.equal(edgeLine(20).material.color.getHex(), 0);
+  setGeometryGroupEdgeDashSize(group, 2, [], [10, 20]);
+  assert.equal(edgeLine(10).material.dashed, true);
+  assert.equal(edgeLine(20).material.dashed, false);
+
+  setGeometryGroupEdgeThickness(group, 2.5);
+  assert.equal(edgeLine(10).material.linewidth, 2.5);
+  assert.equal(edgeLine(20).material.linewidth, 1);
+  setGeometryGroupEdgeThickness(group, 4, [10, 20]);
+  assert.equal(edgeLine(10).material.linewidth, 4);
+  assert.equal(edgeLine(20).material.linewidth, 1);
+
+  setGeometryGroupEdgeSelection(group, [20]);
+  const hiddenHighlight = group.children.find(
+    (item) => item.userData.isEdgeSelectionHighlight,
+  );
+  assert.equal(hiddenHighlight.userData.isBodyHidden, true);
+  assert.equal(hiddenHighlight.material.linewidth, 1.5);
+  disposeGroup(group);
+});
+
 test("colors fallback face boundaries without changing selection highlights", () => {
   const group = createGeometryGroup([0, 1].map((faceIndex) => ({
     faceIndex,
