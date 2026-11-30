@@ -654,7 +654,11 @@ export function setGeometryGroupOpacity(
 ): void {
   const clampedOpacity = THREE.MathUtils.clamp(opacity, 0, 1);
   group.traverse((object) => {
-    if (!(object instanceof THREE.Mesh) || object.userData.isEdgeLine) return;
+    if (
+      !(object instanceof THREE.Mesh) ||
+      object.userData.isEdgeLine ||
+      object.userData.isBodyHidden
+    ) return;
     if (selectedFaceIndices.size > 0 && !selectedFaceIndices.has(object.userData.faceIndex)) return;
 
     if (selectedFaceIndices.size > 0) {
@@ -687,7 +691,11 @@ export function setGeometryGroupStyle(group: THREE.Group, style: StyleState): vo
   group.userData.faceColor = style.faceColor;
   group.visible = style.visible;
   group.traverse((object) => {
-    if (!(object instanceof THREE.Mesh) || object.userData.isEdgeLine) return;
+    if (
+      !(object instanceof THREE.Mesh) ||
+      object.userData.isEdgeLine ||
+      object.userData.isBodyHidden
+    ) return;
 
     const materials = Array.isArray(object.material)
       ? object.material
@@ -714,7 +722,11 @@ export function setGeometryGroupFaceColor(
   selectedFaceIndices: ReadonlySet<number>,
 ): void {
   group.traverse((object) => {
-    if (!(object instanceof THREE.Mesh) || object.userData.isEdgeLine) return;
+    if (
+      !(object instanceof THREE.Mesh) ||
+      object.userData.isEdgeLine ||
+      object.userData.isBodyHidden
+    ) return;
     if (selectedFaceIndices.size > 0 && !selectedFaceIndices.has(object.userData.faceIndex)) return;
 
     object.userData.faceColor = color;
@@ -772,13 +784,12 @@ export function setGeometryGroupEdgeColor(
       !object.userData.isEdgeLine ||
       object.userData.isSelectionHighlight
     ) return;
+    if (object.userData.isBodyHidden) return;
     if (hasSelection) {
       const adjacentFaces: number[] = object.userData.faceIndices ??
         [object.userData.faceIndex];
       if (!edges.has(object.userData.edgeIndex) &&
           !adjacentFaces.some((faceIndex) => faces.has(faceIndex))) return;
-    } else if (object.userData.isBodyHidden) {
-      return;
     }
     (object.material as LineMaterial).color.set(color);
   });
@@ -797,12 +808,11 @@ export function setGeometryGroupEdgeDashSize(
   group.traverse((object) => {
     if (!(object instanceof LineSegments2) ||
         !object.userData.isEdgeLine || object.userData.isSelectionHighlight) return;
+    if (object.userData.isBodyHidden) return;
     if (hasSelection) {
       const adjacentFaces: number[] = object.userData.faceIndices ?? [object.userData.faceIndex];
       if (!edges.has(object.userData.edgeIndex) &&
           !adjacentFaces.some((faceIndex) => faces.has(faceIndex))) return;
-    } else if (object.userData.isBodyHidden) {
-      return;
     }
     if (size > 0 && !object.geometry.getAttribute("instanceDistanceStart")) {
       object.computeLineDistances();
@@ -845,14 +855,27 @@ export function setGeometryGroupEdgeThickness(
   );
   const overrides = group.userData.edgeThicknessOverrides as Map<number, number>;
   if (edgeIndices.length > 0) {
+    const hiddenEdgeIndices = new Set<number>();
+    group.traverse((object) => {
+      if (
+        object.userData.isTopologicalEdgeLine &&
+        edgeIndices.includes(object.userData.edgeIndex) &&
+        object.userData.isBodyHidden
+      ) {
+        hiddenEdgeIndices.add(object.userData.edgeIndex);
+      }
+    });
     for (const edgeIndex of edgeIndices) {
-      overrides.set(edgeIndex, clampedThickness);
+      if (!hiddenEdgeIndices.has(edgeIndex)) {
+        overrides.set(edgeIndex, clampedThickness);
+      }
     }
     group.traverse((object) => {
       if (
         !(object instanceof THREE.Mesh) ||
         !object.userData.isTopologicalEdgeLine ||
-        !edgeIndices.includes(object.userData.edgeIndex)
+        !edgeIndices.includes(object.userData.edgeIndex) ||
+        object.userData.isBodyHidden
       ) return;
       (object.material as LineMaterial).linewidth = clampedThickness;
       updateEdgeVisibility(
@@ -868,11 +891,33 @@ export function setGeometryGroupEdgeThickness(
     return;
   }
 
+  const hiddenOverrides = new Map<number, number>();
+  group.traverse((object) => {
+    if (
+      !(object instanceof THREE.Mesh) ||
+      !object.userData.isTopologicalEdgeLine ||
+      !object.userData.isBodyHidden
+    ) {
+      return;
+    }
+    const edgeIndex = object.userData.edgeIndex as number;
+    hiddenOverrides.set(
+      edgeIndex,
+      overrides.get(edgeIndex) ?? (object.material as LineMaterial).linewidth,
+    );
+  });
   group.userData.edgeThickness = clampedThickness;
   overrides.clear();
+  for (const [edgeIndex, thickness] of hiddenOverrides) {
+    overrides.set(edgeIndex, thickness);
+  }
   const showSmoothEdges = group.userData.showSmoothEdges !== false;
   group.traverse((object) => {
-    if (!(object instanceof THREE.Mesh) || !object.userData.isEdgeLine) return;
+    if (
+      !(object instanceof THREE.Mesh) ||
+      !object.userData.isEdgeLine ||
+      object.userData.isBodyHidden
+    ) return;
     const material = object.material as LineMaterial;
     const isSelectedHighlight = object.userData.isSelectionHighlight === true;
     const newLineWidth = isSelectedHighlight
@@ -983,13 +1028,34 @@ export function setGeometryGroupHiddenBodies(
   group: THREE.Group,
   bodyIndices: ReadonlySet<number>,
 ): void {
+  const previouslyHiddenBodies = group.userData.hiddenBodies as Set<number> | undefined;
   const hiddenBodies = new Set(bodyIndices);
   group.userData.hiddenBodies = hiddenBodies;
   const edgeThickness = group.userData.edgeThickness ?? 1;
   const showSmoothEdges = group.userData.showSmoothEdges !== false;
   group.traverse((object) => {
     if (!(object instanceof THREE.Mesh)) return;
-    const isHidden = hiddenBodies.has(object.userData.bodyIndex as number);
+    const bodyIndex = object.userData.bodyIndex as number;
+    const wasHidden = previouslyHiddenBodies?.has(bodyIndex) ?? false;
+    const isHidden = hiddenBodies.has(bodyIndex);
+    if (!object.userData.isEdgeLine && isHidden && !wasHidden) {
+      object.userData.hiddenFaceColor =
+        object.userData.isSelected
+          ? object.userData.faceColor ??
+            object.userData.selectionBaseFaceColor ??
+            group.userData.faceColor ??
+            FACE_COLOR
+          : object.userData.faceColor ??
+            (Array.isArray(object.material)
+              ? undefined
+              : "color" in object.material
+                ? object.material.color.getHex()
+                : undefined) ??
+            group.userData.faceColor ??
+            FACE_COLOR;
+    } else if (!object.userData.isEdgeLine && !isHidden && wasHidden) {
+      delete object.userData.hiddenFaceColor;
+    }
     object.userData.isBodyHidden = isHidden;
     if (object.userData.isEdgeLine) {
       const objectThickness = object.userData.isSelectionHighlight ||
@@ -1051,13 +1117,22 @@ export function setGeometryGroupSelection(
     const material = object.material as
       | THREE.MeshBasicMaterial
       | THREE.MeshStandardMaterial;
-    object.userData.isSelected = selectedFaceIndices.has(object.userData.faceIndex);
+    const isSelected = selectedFaceIndices.has(object.userData.faceIndex);
+    if (isSelected && !object.userData.isSelected) {
+      object.userData.selectionBaseFaceColor = material.color.getHex();
+    }
+    object.userData.isSelected = isSelected;
     object.userData.isSelectionColorApplied = false;
     material.color.set(
-      object.userData.isSelected
+      isSelected
         ? SELECTED_FACE_COLOR
-        : object.userData.faceColor ?? group.userData.faceColor ?? FACE_COLOR,
+        : object.userData.hiddenFaceColor ??
+          object.userData.faceColor ??
+          object.userData.selectionBaseFaceColor ??
+          group.userData.faceColor ??
+          FACE_COLOR,
     );
+    if (!isSelected) delete object.userData.selectionBaseFaceColor;
   });
 }
 
