@@ -485,7 +485,12 @@ edgeDashSlider.addEventListener("input", () => {
   updateEdgeDashControl();
 });
 selectSmoothEdgesButton.addEventListener("click", () => {
-  const smoothEdges = session.getSmoothEdges();
+  const visibleFaceIndices = [...bodyFaces]
+    .filter(([bodyIndex]) => !hiddenBodies.has(bodyIndex))
+    .flatMap(([, faceIndices]) => faceIndices);
+  const visibleEdgeIndices = new Set(renderer.getEdgeIndicesForFaces(visibleFaceIndices));
+  const smoothEdges = session.getSmoothEdges()
+    .filter((edgeIndex) => visibleEdgeIndices.has(edgeIndex));
   setSnapViewMode(false);
   clearSelection();
   selectionScope = "edge";
