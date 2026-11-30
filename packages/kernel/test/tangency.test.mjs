@@ -167,22 +167,32 @@ test("curved BRep face and edge chains are transitive and use tessellation indic
   const meshes = kernel.getTessellation();
   assert.equal(meshes.length, 3);
   for (const face of meshes) assert.deepEqual(kernel.getTangentFaces(face.faceIndex), [0, 1, 2]);
-  const expectedSmooth = meshes.flatMap((face, index) =>
-    face.edges.filter((edge) => meshes.slice(index + 1).some((other) =>
-      other.edges.some((candidate) => candidate.edgeIndex === edge.edgeIndex),
-    )).map((edge) => edge.edgeIndex),
-  ).sort((a, b) => a - b);
-  assert.equal(expectedSmooth.length, 2);
-  assert.deepEqual(kernel.getSmoothEdges(), expectedSmooth);
-  kernel.getSmoothEdges().pop();
-  assert.deepEqual(kernel.getSmoothEdges(), expectedSmooth);
-
   const edges = new Map(meshes.flatMap((m) => m.edges.map((e) => [e.edgeIndex, e])));
   const bottomArcs = [...edges.values()].filter(({ positions }) =>
     [...positions].filter((_, i) => i % 3 === 2).every((z) => Math.abs(z) < 1e-5) &&
     positions.length > 6);
   assert.equal(bottomArcs.length, 3);
   const expected = bottomArcs.map((e) => e.edgeIndex).sort((a, b) => a - b);
+  const perimeterArcs = [...edges.values()].filter(({ positions }) => {
+    const z = [...positions].filter((_, i) => i % 3 === 2);
+    return positions.length > 6 && [0, 3].some((height) =>
+      z.every((value) => Math.abs(value - height) < 1e-5));
+  });
+  assert.equal(perimeterArcs.length, 6);
+  const tangentFaceBoundaries = meshes.flatMap((face, index) =>
+    face.edges.filter((edge) => meshes.slice(index + 1).some((other) =>
+      other.edges.some((candidate) => candidate.edgeIndex === edge.edgeIndex),
+    )).map((edge) => edge.edgeIndex),
+  );
+  const expectedSmooth = [...new Set([
+    ...tangentFaceBoundaries,
+    ...perimeterArcs.map((edge) => edge.edgeIndex),
+  ])].sort((a, b) => a - b);
+  assert.equal(tangentFaceBoundaries.length, 2);
+  assert.deepEqual(kernel.getSmoothEdges(), expectedSmooth);
+  kernel.getSmoothEdges().pop();
+  assert.deepEqual(kernel.getSmoothEdges(), expectedSmooth);
+
   assert.ok(hasOppositeCurveDirections(kernel, expected), "fixture must contain opposite curve directions");
   for (const edge of bottomArcs) assert.deepEqual(kernel.getTangentEdges(edge.edgeIndex), expected);
 

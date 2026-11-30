@@ -225,7 +225,11 @@ function buildFaceGraph(
       }
       if (isSmooth) smoothEdges.push(edgeIndex);
     }
-    return { graph, smoothEdges };
+    const smoothEdgeSet = new Set(smoothEdges);
+    for (const [edgeIndex, connected] of tangentEdges(oc, shape).entries()) {
+      if (connected.length > 0) smoothEdgeSet.add(edgeIndex);
+    }
+    return { graph, smoothEdges: [...smoothEdgeSet].sort((a, b) => a - b) };
   } finally {
     for (const group of incidents) for (const incident of group ?? []) incident.edge.delete();
     for (const face of faces) face.delete();

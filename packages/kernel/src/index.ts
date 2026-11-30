@@ -11,7 +11,7 @@ export interface CadKernel {
    * Tests unoriented normal lines at interior points of shared BRep edges.
    */
   getTangentFaces?(faceIndex: number): number[];
-  /** BRep edges shared by tangent faces, indexed by TopExp.MapShapes. */
+  /** Smooth face-boundary edges and tangent edge continuations, indexed by TopExp.MapShapes. */
   getSmoothEdges?(): number[];
   /**
    * Sorted connected component including the edge, indexed by TopExp.MapShapes.
