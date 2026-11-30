@@ -757,6 +757,54 @@ test("reads face and edge styles independently of selection highlights", () => {
   disposeGroup(group);
 });
 
+test("limits selected edges to faces belonging to visible bodies", () => {
+  const group = createGeometryGroup([
+    {
+      faceIndex: 4,
+      bodyIndex: 0,
+      positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+      indices: new Uint32Array([0, 1, 2]),
+      edges: [
+        { edgeIndex: 9, positions: new Float32Array([0, 0, 0, 1, 0, 0]) },
+        { edgeIndex: 10, positions: new Float32Array([0, 0, 0, 0, 1, 0]) },
+      ],
+    },
+    {
+      faceIndex: 5,
+      bodyIndex: 1,
+      positions: new Float32Array([0, 0, 2, 1, 0, 2, 0, 1, 2]),
+      indices: new Uint32Array([0, 1, 2]),
+      edges: [
+        { edgeIndex: 11, positions: new Float32Array([0, 0, 2, 1, 0, 2]) },
+        { edgeIndex: 12, positions: new Float32Array([0, 0, 2, 0, 1, 2]) },
+      ],
+    },
+  ]);
+  const smoothEdges = [9, 11];
+  const bodyFaces = new Map([[0, [4]], [1, [5]]]);
+  const hiddenBodies = new Set([1]);
+  const visibleFaces = [...bodyFaces]
+    .filter(([bodyIndex]) => !hiddenBodies.has(bodyIndex))
+    .flatMap(([, faceIndices]) => faceIndices);
+  const visibleEdges = new Set(getEdgeIndicesForFaces(group, visibleFaces));
+  const selectedSmoothEdges = smoothEdges.filter((edgeIndex) => visibleEdges.has(edgeIndex));
+  assert.deepEqual(selectedSmoothEdges, [9]);
+
+  setGeometryGroupHiddenBodies(group, hiddenBodies);
+  setGeometryGroupEdgeSelection(group, selectedSmoothEdges);
+  setGeometryGroupEdgeColor(group, 0xff0000, [], selectedSmoothEdges);
+  assert.deepEqual(group.children.find((object) =>
+    object.userData.isTopologicalEdgeLine && object.userData.edgeIndex === 9,
+  ).material.color.getHex(), 0xff0000);
+  assert.deepEqual(group.children.find((object) =>
+    object.userData.isTopologicalEdgeLine && object.userData.edgeIndex === 11,
+  ).material.color.getHex(), 0);
+  assert.deepEqual(group.children.filter((object) =>
+    object.userData.isEdgeSelectionHighlight,
+  ).flatMap((object) => object.userData.edgeIndices), [9]);
+  disposeGroup(group);
+});
+
 test("colors selected faces or bodies and colors every face when selection is empty", () => {
   const group = createGeometryGroup([4, 5, 6, 7].map((faceIndex) => ({
     faceIndex,
@@ -1152,6 +1200,50 @@ test("classifies tangent shared boundaries as smooth and controls edge visibilit
   assert.ok(creaseBoundaries.every((edge) => !edge.userData.isSmoothEdge));
   assert.ok(creaseBoundaries.every((edge) => edge.visible));
   disposeGroup(sharpGroup);
+});
+
+test("selects smooth topological edges for highlighting and appearance edits", () => {
+  const sharedEdge = { edgeIndex: 9, positions: new Float32Array([0, 0, 0, 1, 0, 0]) };
+  const group = createGeometryGroup([
+    {
+      faceIndex: 4, bodyIndex: 0,
+      positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+      indices: new Uint32Array([0, 1, 2]),
+      edges: [sharedEdge, { edgeIndex: 10, positions: new Float32Array([0, 0, 0, 0, 1, 0]) }],
+    },
+    {
+      faceIndex: 5, bodyIndex: 0,
+      positions: new Float32Array([1, 0, 0, 0, 0, 0, 1, -1, 0]),
+      indices: new Uint32Array([0, 1, 2]),
+      edges: [sharedEdge],
+    },
+    {
+      faceIndex: 6, bodyIndex: 1,
+      positions: new Float32Array([0, 0, 2, 1, 0, 2, 0, 1, 2]),
+      indices: new Uint32Array([0, 1, 2]),
+      edges: [{ edgeIndex: 11, positions: new Float32Array([0, 0, 2, 1, 0, 2]) }],
+    },
+  ]);
+  const smoothEdges = [9];
+  setGeometryGroupEdgeSelection(group, smoothEdges);
+  const highlight = group.children.find((object) => object.userData.isEdgeSelectionHighlight);
+  assert.deepEqual(highlight.userData.edgeIndices, [9]);
+  assert.equal(highlight.visible, true);
+
+  setGeometryGroupEdgeColor(group, 0xff0000, [], smoothEdges);
+  setGeometryGroupEdgeThickness(group, 2, smoothEdges);
+  setGeometryGroupEdgeDashSize(group, 3, [], smoothEdges);
+  assert.deepEqual(getGeometryGroupEdgeStyle(group, 9), { color: 0xff0000, thickness: 2, dashSize: 3 });
+  assert.deepEqual(getGeometryGroupEdgeStyle(group, 10), { color: 0, thickness: 1, dashSize: 0 });
+
+  setGeometryGroupHiddenBodies(group, new Set([0]));
+  setGeometryGroupEdgeSelection(group, smoothEdges);
+  const hiddenHighlight = group.children.find((object) => object.userData.isEdgeSelectionHighlight);
+  assert.equal(hiddenHighlight.visible, false);
+  setGeometryGroupHiddenBodies(group, new Set());
+  assert.equal(hiddenHighlight.visible, true);
+  disposeGroup(group);
+
 });
 
 test("highlights all faces in the supplied selection", () => {

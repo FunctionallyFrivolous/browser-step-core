@@ -950,6 +950,8 @@ export function setGeometryGroupEdgeSelection(
       highlight.userData.edgeIndex = highlightData.edgeIndices[0];
     }
     highlight.userData.bodyIndex = highlightData.bodyIndex;
+    highlight.userData.isBodyHidden =
+      (group.userData.hiddenBodies as Set<number> | undefined)?.has(highlightData.bodyIndex) ?? false;
     highlight.renderOrder = 2;
     updateEdgeVisibility(
       highlight,

@@ -11,6 +11,8 @@ export interface CadKernel {
    * Tests unoriented normal lines at interior points of shared BRep edges.
    */
   getTangentFaces?(faceIndex: number): number[];
+  /** BRep edges shared by tangent faces, indexed by TopExp.MapShapes. */
+  getSmoothEdges?(): number[];
   /**
    * Sorted connected component including the edge, indexed by TopExp.MapShapes.
    * Tests unoriented BRep tangent lines at shared vertices.
@@ -38,7 +40,7 @@ export class LibcascadeKernel implements CadKernel {
   private shape?: import("libcascade/single/init").TopoDS_Shape;
   private bodyCount = 0;
   private faceCount = 0;
-  private faceTangency?: number[][];
+  private faceTangency?: { graph: number[][]; smoothEdges: number[] };
   private edgeTangency?: number[][];
 
   async initialize(): Promise<void> {
@@ -119,7 +121,13 @@ export class LibcascadeKernel implements CadKernel {
   getTangentFaces(faceIndex: number): number[] {
     if (!this.oc || !this.shape) throw new Error("No STEP geometry has been loaded.");
     this.faceTangency ??= tangentFaces(this.oc, this.shape);
-    return component(faceIndex, this.faceTangency);
+    return component(faceIndex, this.faceTangency.graph);
+  }
+
+  getSmoothEdges(): number[] {
+    if (!this.oc || !this.shape) throw new Error("No STEP geometry has been loaded.");
+    this.faceTangency ??= tangentFaces(this.oc, this.shape);
+    return [...this.faceTangency.smoothEdges];
   }
 
   getTangentEdges(edgeIndex: number): number[] {
