@@ -760,6 +760,24 @@ export function getGeometryGroupEdgeStyle(
     object instanceof LineSegments2 && object.userData.isEdgeLine &&
     !object.userData.isSelectionHighlight && object.userData.edgeIndex === edgeIndex,
   ) as LineSegments2 | undefined;
+  return getEdgeLineStyle(edge);
+}
+
+export function getGeometryGroupFaceEdgeStyle(
+  group: THREE.Group,
+  faceIndex: number,
+): { color: number; thickness: number; dashSize: number } | undefined {
+  const edge = group.children.find((object) =>
+    object instanceof LineSegments2 && object.userData.isEdgeLine &&
+    !object.userData.isSelectionHighlight &&
+    (object.userData.faceIndices ?? [object.userData.faceIndex]).includes(faceIndex),
+  ) as LineSegments2 | undefined;
+  return getEdgeLineStyle(edge);
+}
+
+function getEdgeLineStyle(
+  edge: LineSegments2 | undefined,
+): { color: number; thickness: number; dashSize: number } | undefined {
   if (!edge) return undefined;
   const material = edge.material as LineMaterial;
   return {
@@ -1407,6 +1425,7 @@ export function createStepRenderer(
   setBackgroundColor(color: number): void;
   setFaceColor(color: number, faceIndices: readonly number[]): void;
   getFaceStyle(faceIndex: number): { color: number; opacity: number } | undefined;
+  getFaceEdgeStyle(faceIndex: number): { color: number; thickness: number; dashSize: number } | undefined;
   setEdgeColor(color: number, faceIndices: readonly number[], edgeIndices: readonly number[]): void;
   getEdgeStyle(edgeIndex: number): { color: number; thickness: number; dashSize: number } | undefined;
   setEdgeDashSize(size: number, faceIndices: readonly number[], edgeIndices: readonly number[]): void;
@@ -1798,6 +1817,7 @@ export function createStepRenderer(
     setBackgroundColor: (color) => background.set(color),
     setFaceColor,
     getFaceStyle: (faceIndex) => geometryGroup ? getGeometryGroupFaceStyle(geometryGroup, faceIndex) : undefined,
+    getFaceEdgeStyle: (faceIndex) => geometryGroup ? getGeometryGroupFaceEdgeStyle(geometryGroup, faceIndex) : undefined,
     setEdgeColor,
     getEdgeStyle: (edgeIndex) => geometryGroup ? getGeometryGroupEdgeStyle(geometryGroup, edgeIndex) : undefined,
     setEdgeDashSize,

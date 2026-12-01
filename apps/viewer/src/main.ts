@@ -14,6 +14,7 @@ import {
   type SelectionScope,
 } from "@browser-step/renderer";
 import { defaultSample, sampleModels } from "@browser-step/samples";
+import { updateEdgeStyleControls, updateFaceStyleControls } from "./selection-style";
 
 const app = document.querySelector<HTMLDivElement>("#app");
 
@@ -274,12 +275,15 @@ const renderer = createStepRenderer(viewport, (faceIndex, bodyIndex, edgeIndex) 
   if (faceIndex === undefined) {
     clearSelection();
   } else if (selectionScope === "object") {
-    selection.toggleAll(bodyFaces.get(bodyIndex ?? faceIndex) ?? [faceIndex]);
+    const faces = bodyFaces.get(bodyIndex ?? faceIndex) ?? [faceIndex];
+    const shouldDeselect = faces.every((index) => selection.selectedFaces.includes(index));
+    selection.toggleAll(faces);
+    if (!shouldDeselect) updateSelectedFaceControls(faceIndex);
   } else {
-    const newlySelected = !selection.selectedFaces.includes(faceIndex);
-    if (tangentToggle.checked) selection.toggleAll(session.getTangentFaces(faceIndex));
-    else selection.toggle(faceIndex);
-    if (newlySelected) updateSelectedFaceControls(faceIndex);
+    const faces = tangentToggle.checked ? session.getTangentFaces(faceIndex) : [faceIndex];
+    const shouldDeselect = faces.every((index) => selection.selectedFaces.includes(index));
+    selection.toggleAll(faces);
+    if (!shouldDeselect) updateSelectedFaceControls(faceIndex);
   }
 }, (state) => {
   updatingViewFromRenderer = true;
@@ -318,25 +322,24 @@ selection.subscribe((selectedFaceIndices) => {
   updateOutlineControl();
 });
 
+const styleControls = {
+  faceColor: faceColorInput,
+  opacity: opacitySlider,
+  opacityValue,
+  edgeColor: edgeColorInput,
+  edgeThickness: edgeThicknessSlider,
+  edgeThicknessValue,
+  edgeDash: edgeDashSlider,
+  edgeDashValue,
+};
+
 function updateSelectedFaceControls(faceIndex: number): void {
-  const faceStyle = renderer.getFaceStyle(faceIndex);
-  if (!faceStyle) return;
-  faceColorInput.value = `#${faceStyle.color.toString(16).padStart(6, "0")}`;
-  opacitySlider.value = String(faceStyle.opacity);
-  opacityValue.value = `${Math.round(faceStyle.opacity * 100)}%`;
-  opacityValue.textContent = opacityValue.value;
+  updateFaceStyleControls(styleControls, renderer.getFaceStyle(faceIndex));
+  updateEdgeStyleControls(styleControls, renderer.getFaceEdgeStyle(faceIndex));
 }
 
 function updateSelectedEdgeControls(edgeIndex: number): void {
-  const edgeStyle = renderer.getEdgeStyle(edgeIndex);
-  if (!edgeStyle) return;
-  edgeColorInput.value = `#${edgeStyle.color.toString(16).padStart(6, "0")}`;
-  edgeThicknessSlider.value = String(edgeStyle.thickness);
-  edgeThicknessValue.value = `${edgeStyle.thickness} px`;
-  edgeThicknessValue.textContent = edgeThicknessValue.value;
-  edgeDashSlider.value = String(edgeStyle.dashSize);
-  edgeDashValue.value = edgeStyle.dashSize === 0 ? "Solid" : `${edgeStyle.dashSize} units`;
-  edgeDashValue.textContent = edgeDashValue.value;
+  updateEdgeStyleControls(styleControls, renderer.getEdgeStyle(edgeIndex));
 }
 
 function updateSelectionStatus(): void {
@@ -461,10 +464,13 @@ selectionScopeControl.addEventListener("change", (event) => {
     : input.value === "edge" ? "edge" : "face";
   tangentToggle.disabled = selectionScope === "object";
   if (previousScope === "face" && selectionScope === "edge") {
+    let firstAddedEdge: number | undefined;
     for (const edgeIndex of renderer.getEdgeIndicesForFaces(selection.selectedFaces)) {
+      if (!selectedEdgeIndices.has(edgeIndex) && firstAddedEdge === undefined) firstAddedEdge = edgeIndex;
       selectedEdgeIndices.add(edgeIndex);
     }
     renderer.setSelectedEdges([...selectedEdgeIndices]);
+    if (firstAddedEdge !== undefined) updateSelectedEdgeControls(firstAddedEdge);
   }
   renderer.setSelectionScope(selectionScope);
   updateSelectionStatus();
