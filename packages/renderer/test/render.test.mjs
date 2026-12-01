@@ -1848,6 +1848,47 @@ test("self-occlusion outlines use body depth and style without changing selectio
   ]);
   assert.match(overlays[0].shader, /isSelfOcclusion/);
   assert.match(overlays[0].shader, /if \(useDepth < 0\.5\) discard/);
+  assert.match(overlays[0].shader, /!isInside\(beforeUv\) \|\| !isInside\(otherUv\) \|\| !isInside\(afterUv\)/);
+  assert.match(overlays[0].shader, /max\(8\.0 \* distance \* max\(slope, otherSlope\), 2\.0 \* pixelSize\)/);
+  pass.dispose();
+  disposeGroup(group);
+});
+
+test("self-occlusion depth scaling tracks camera projection and drawing buffer size", () => {
+  const group = createGeometryGroup([
+    { faceIndex: 0, bodyIndex: 1, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) },
+  ]);
+  setGeometryGroupBodyOutlines(group, [1], true);
+  const pass = new BodySilhouettePass();
+  pass.setGroup(group);
+  let target = null;
+  const projections = [];
+  const renderer = {
+    getRenderTarget: () => target,
+    setRenderTarget: (value) => { target = value; },
+    getClearColor: (value) => value,
+    getClearAlpha: () => 1,
+    setClearColor: () => {},
+    clear: () => {},
+    render: (scene) => {
+      const uniforms = scene.children[0]?.material?.uniforms;
+      if (target === null && uniforms?.depthProjection) {
+        projections.push(uniforms.depthProjection.value.toArray());
+      }
+    },
+  };
+  for (const [camera, width, height, perspective] of [
+    [new THREE.OrthographicCamera(-4, 4, 2, -2, 0.1, 100), 200, 100, 0],
+    [new THREE.PerspectiveCamera(45, 2, 0.1, 100), 400, 200, 1],
+  ]) {
+    pass.setSize(width, height);
+    pass.render(renderer, camera, 1);
+    const matrix = camera.projectionMatrix.elements;
+    assert.deepEqual(projections.at(-1), [
+      matrix[10], matrix[14], Math.max(2 / (width * matrix[0]), 2 / (height * matrix[5])), perspective,
+    ]);
+  }
+  assert.equal(projections.length, 2);
   pass.dispose();
   disposeGroup(group);
 });

@@ -45,6 +45,7 @@ export class BodySilhouettePass {
       sceneDepth: { value: this.ownerTarget.depthTexture },
       owner: { value: this.ownerTarget.texture },
       useDepth: { value: 0 },
+      depthProjection: { value: new THREE.Vector4() },
       color: { value: new THREE.Color(1, 0, 0) },
       dashSize: { value: 0 },
     },
@@ -63,6 +64,7 @@ export class BodySilhouettePass {
       uniform sampler2D sceneDepth;
       uniform sampler2D owner;
       uniform float useDepth;
+      uniform vec4 depthProjection;
       uniform vec3 color;
       uniform float dashSize;
       varying vec2 vUv;
@@ -73,18 +75,27 @@ export class BodySilhouettePass {
       bool isGeometry(vec2 uv) {
         return useDepth > 0.5 && texture2D(sceneDepth, uv).r < 0.999999;
       }
-      // A depth jump much larger than the local slopes indicates one surface
-      // occluding another, rather than a continuous sloped or curved surface.
+      float viewDepth(vec2 uv) {
+        float ndcDepth = texture2D(bodyDepth, uv).r * 2.0 - 1.0;
+        return depthProjection.w > 0.5
+          ? depthProjection.y / (ndcDepth + depthProjection.x)
+          : (depthProjection.y - ndcDepth) / depthProjection.x;
+      }
+      // Require a substantial jump compared with both local slopes and the
+      // world-space size of a pixel, to avoid unstable near-continuous edges.
       bool isSelfOcclusion(vec2 uv, vec2 direction, float distance) {
         vec2 otherUv = uv + direction * distance;
-        if (!isInside(otherUv)) return false;
-        float depth = texture2D(bodyDepth, uv).r;
-        float otherDepth = texture2D(bodyDepth, otherUv).r;
-        float slope = isInside(uv - direction)
-          ? abs(depth - texture2D(bodyDepth, uv - direction).r) : 0.0;
-        float otherSlope = isInside(otherUv + direction)
-          ? abs(texture2D(bodyDepth, otherUv + direction).r - otherDepth) : 0.0;
-        return abs(otherDepth - depth) > 4.0 * distance * max(slope, otherSlope) + 0.0000002;
+        vec2 beforeUv = uv - direction;
+        vec2 afterUv = otherUv + direction;
+        if (any(lessThan(beforeUv, vec2(0.0))) || any(greaterThan(beforeUv, vec2(1.0))) ||
+            any(lessThan(afterUv, vec2(0.0))) || any(greaterThan(afterUv, vec2(1.0))) ||
+            !isInside(beforeUv) || !isInside(otherUv) || !isInside(afterUv)) return false;
+        float depth = viewDepth(uv);
+        float otherDepth = viewDepth(otherUv);
+        float slope = abs(depth - viewDepth(beforeUv));
+        float otherSlope = abs(viewDepth(afterUv) - otherDepth);
+        float pixelSize = depthProjection.z * (depthProjection.w > 0.5 ? min(depth, otherDepth) : 1.0);
+        return abs(otherDepth - depth) > max(8.0 * distance * max(slope, otherSlope), 2.0 * pixelSize);
       }
       void main() {
         float halfReach = max(radius * 0.5, 1.0);
@@ -214,6 +225,12 @@ export class BodySilhouettePass {
     const previousColor = renderer.getClearColor(new THREE.Color());
     const previousAlpha = renderer.getClearAlpha();
     const uniforms = this.overlayMaterial.uniforms;
+    const projection = camera.projectionMatrix.elements;
+    uniforms.depthProjection.value.set(
+      projection[10], projection[14],
+      Math.max(2 / (this.target.width * projection[0]), 2 / (this.target.height * projection[5])),
+      camera instanceof THREE.PerspectiveCamera ? 1 : 0,
+    );
     try {
       if (outlinedBodies.length > 0) {
         const outlinedStyles = new Map(outlinedBodies);
