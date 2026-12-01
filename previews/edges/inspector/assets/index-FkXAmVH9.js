@@ -4646,24 +4646,20 @@ void main() {
       uniform vec3 color;
       uniform float dashSize;
       varying vec2 vUv;
+      bool isInside(vec2 uv) {
+        if (texture2D(mask, uv).r < 0.5) return false;
+        return useDepth < 0.5 || texture2D(bodyDepth, uv).r <= texture2D(sceneDepth, uv).r + 0.00001;
+      }
       void main() {
-        if (texture2D(mask, vUv).r > 0.5) discard;
+        if (isInside(vUv)) discard;
         float covered = 0.0;
-        float nearest = 1.0;
         for (int x = -6; x <= 6; x++) {
           for (int y = -6; y <= 6; y++) {
             vec2 offset = vec2(float(x), float(y));
-            if (length(offset) <= radius) {
-              vec2 uv = vUv + offset * texel;
-              if (texture2D(mask, uv).r > 0.5) {
-                covered = 1.0;
-                nearest = min(nearest, texture2D(bodyDepth, uv).r);
-              }
-            }
+            if (length(offset) <= radius && isInside(vUv + offset * texel)) covered = 1.0;
           }
         }
         if (covered < 0.5) discard;
-        if (useDepth > 0.5 && texture2D(sceneDepth, vUv).r < nearest - 0.0001) discard;
         if (dashSize > 0.0 && mod(gl_FragCoord.x + gl_FragCoord.y, dashSize * 2.0) > dashSize) discard;
         gl_FragColor = vec4(color, 1.0);
       }
