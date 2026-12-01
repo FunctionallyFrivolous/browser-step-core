@@ -4654,6 +4654,19 @@ void main() {
       bool isGeometry(vec2 uv) {
         return useDepth > 0.5 && texture2D(sceneDepth, uv).r < 0.999999;
       }
+      // A depth jump much larger than the local slopes indicates one surface
+      // occluding another, rather than a continuous sloped or curved surface.
+      bool isSelfOcclusion(vec2 uv, vec2 direction, float distance) {
+        vec2 otherUv = uv + direction * distance;
+        if (!isInside(otherUv)) return false;
+        float depth = texture2D(bodyDepth, uv).r;
+        float otherDepth = texture2D(bodyDepth, otherUv).r;
+        float slope = isInside(uv - direction)
+          ? abs(depth - texture2D(bodyDepth, uv - direction).r) : 0.0;
+        float otherSlope = isInside(otherUv + direction)
+          ? abs(texture2D(bodyDepth, otherUv + direction).r - otherDepth) : 0.0;
+        return abs(otherDepth - depth) > 4.0 * distance * max(slope, otherSlope) + 0.0000002;
+      }
       void main() {
         float halfReach = max(radius * 0.5, 1.0);
         float nearest = radius + 1.0;
@@ -4670,7 +4683,21 @@ void main() {
               }
             }
           }
-          if (nearest > halfReach) discard;
+          if (nearest > halfReach) {
+            bool selfOcclusion = false;
+            for (int i = 1; i <= 3; i++) {
+              float distance = float(i);
+              if (distance > halfReach) break;
+              if (isSelfOcclusion(vUv, vec2(texel.x, 0.0), distance) ||
+                  isSelfOcclusion(vUv, vec2(-texel.x, 0.0), distance) ||
+                  isSelfOcclusion(vUv, vec2(0.0, texel.y), distance) ||
+                  isSelfOcclusion(vUv, vec2(0.0, -texel.y), distance)) {
+                selfOcclusion = true;
+                break;
+              }
+            }
+            if (!selfOcclusion) discard;
+          }
         } else {
           for (int x = -6; x <= 6; x++) {
             for (int y = -6; y <= 6; y++) {
