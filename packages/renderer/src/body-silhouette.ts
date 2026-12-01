@@ -1,4 +1,8 @@
 import * as THREE from "three";
+import { LineMaterial } from "three/addons/lines/LineMaterial.js";
+import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
+import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
+import { traceOutlineContours } from "./outline-contours.ts";
 
 export interface BodyOutlineStyle {
   color: number;
@@ -20,6 +24,15 @@ function createDepthTarget(): THREE.WebGLRenderTarget {
 export class BodySilhouettePass {
   private readonly target = createDepthTarget();
   private readonly ownerTarget = createDepthTarget();
+  private readonly contourTarget = new THREE.WebGLRenderTarget(1, 1, {
+    minFilter: THREE.NearestFilter,
+    magFilter: THREE.NearestFilter,
+    depthBuffer: false,
+  });
+  private readonly lineScene = new THREE.Scene();
+  private readonly lineCamera = new THREE.OrthographicCamera(0, 1, 1, 0, -1, 1);
+  private readonly lines = new Map<number, LineSegments2>();
+  private outlineKey = "";
   private readonly ownerMaterials = new Map<number, THREE.ShaderMaterial>();
   private readonly ownerScene = new THREE.Scene();
   private readonly outlineMaskMaterial = new THREE.MeshBasicMaterial({
@@ -43,11 +56,9 @@ export class BodySilhouettePass {
       radius: { value: 1 },
       bodyDepth: { value: this.target.depthTexture },
       sceneDepth: { value: this.ownerTarget.depthTexture },
-      owner: { value: this.ownerTarget.texture },
       useDepth: { value: 0 },
       depthProjection: { value: new THREE.Vector4() },
       color: { value: new THREE.Color(1, 0, 0) },
-      dashSize: { value: 0 },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -62,18 +73,13 @@ export class BodySilhouettePass {
       uniform float radius;
       uniform sampler2D bodyDepth;
       uniform sampler2D sceneDepth;
-      uniform sampler2D owner;
       uniform float useDepth;
       uniform vec4 depthProjection;
       uniform vec3 color;
-      uniform float dashSize;
       varying vec2 vUv;
       bool isInside(vec2 uv) {
         if (texture2D(mask, uv).r < 0.5) return false;
         return useDepth < 0.5 || texture2D(bodyDepth, uv).r <= texture2D(sceneDepth, uv).r + 0.00001;
-      }
-      bool isGeometry(vec2 uv) {
-        return useDepth > 0.5 && texture2D(sceneDepth, uv).r < 0.999999;
       }
       float viewDepth(vec2 uv) {
         float ndcDepth = texture2D(bodyDepth, uv).r * 2.0 - 1.0;
@@ -98,36 +104,22 @@ export class BodySilhouettePass {
         return abs(otherDepth - depth) > max(8.0 * distance * max(slope, otherSlope), 2.0 * pixelSize);
       }
       void main() {
-        float halfReach = max(radius * 0.5, 1.0);
+        if (useDepth > 0.5) {
+          vec2 right = vUv + vec2(texel.x, 0.0);
+          vec2 up = vUv + vec2(0.0, texel.y);
+          bool inside = isInside(vUv);
+          bool rightInside = isInside(right);
+          bool upInside = isInside(up);
+          bool vertical = right.x < 1.0 && (inside != rightInside ||
+            (inside && rightInside && isSelfOcclusion(vUv, vec2(texel.x, 0.0), 1.0)));
+          bool horizontal = up.y < 1.0 && (inside != upInside ||
+            (inside && upInside && isSelfOcclusion(vUv, vec2(0.0, texel.y), 1.0)));
+          gl_FragColor = vec4(vertical ? 1.0 : 0.0, horizontal ? 1.0 : 0.0, 0.0, 1.0);
+          return;
+        }
         float nearest = radius + 1.0;
         if (isInside(vUv)) {
-          // Inner half of the line, centered on the boundary, in this body's color.
-          if (useDepth < 0.5) discard;
-          for (int x = -6; x <= 6; x++) {
-            for (int y = -6; y <= 6; y++) {
-              vec2 offset = vec2(float(x), float(y));
-              float dist = length(offset);
-              if (dist <= halfReach && dist < nearest) {
-                vec2 uv = vUv + offset * texel;
-                if (!isInside(uv)) nearest = dist;
-              }
-            }
-          }
-          if (nearest > halfReach) {
-            bool selfOcclusion = false;
-            for (int i = 1; i <= 3; i++) {
-              float distance = float(i);
-              if (distance > halfReach) break;
-              if (isSelfOcclusion(vUv, vec2(texel.x, 0.0), distance) ||
-                  isSelfOcclusion(vUv, vec2(-texel.x, 0.0), distance) ||
-                  isSelfOcclusion(vUv, vec2(0.0, texel.y), distance) ||
-                  isSelfOcclusion(vUv, vec2(0.0, -texel.y), distance)) {
-                selfOcclusion = true;
-                break;
-              }
-            }
-            if (!selfOcclusion) discard;
-          }
+          discard;
         } else {
           for (int x = -6; x <= 6; x++) {
             for (int y = -6; y <= 6; y++) {
@@ -138,15 +130,8 @@ export class BodySilhouettePass {
               }
             }
           }
-          float reach = radius;
-          if (useDepth > 0.5) {
-            // Outer half of the centered line; an outlined neighbor draws its own half.
-            if (isGeometry(vUv) && texture2D(owner, vUv).a > 0.5) discard;
-            reach = halfReach;
-          }
-          if (nearest > reach) discard;
+          if (nearest > radius) discard;
         }
-        if (dashSize > 0.0 && mod(gl_FragCoord.x + gl_FragCoord.y, dashSize * 2.0) > dashSize) discard;
         gl_FragColor = vec4(color, 1.0);
       }
     `,
@@ -165,13 +150,18 @@ export class BodySilhouettePass {
   }
 
   setSize(width: number, height: number): void {
+    this.clearLines();
     this.target.setSize(width, height);
     this.ownerTarget.setSize(width, height);
+    this.contourTarget.setSize(width, height);
     this.overlayMaterial.uniforms.texel.value.set(1 / width, 1 / height);
+    this.outlineKey = "";
   }
 
   setGroup(group: THREE.Group): void {
     this.group = group;
+    this.clearLines();
+    this.outlineKey = "";
     this.bodies.clear();
     for (const material of this.ownerMaterials.values()) material.dispose();
     this.ownerMaterials.clear();
@@ -218,6 +208,10 @@ export class BodySilhouettePass {
     const outlinedBodies = [...(outlines ?? [])].filter(
       ([bodyIndex, style]) => style.thickness > 0 && !hiddenBodies?.has(bodyIndex),
     );
+    if (outlinedBodies.length === 0 && this.outlineKey) {
+      this.clearLines();
+      this.outlineKey = "";
+    }
     if (!selectedBodies?.size && outlinedBodies.length === 0) return;
 
     group.updateWorldMatrix(true, true);
@@ -232,15 +226,33 @@ export class BodySilhouettePass {
       camera instanceof THREE.PerspectiveCamera ? 1 : 0,
     );
     try {
-      if (outlinedBodies.length > 0) {
+      const key = outlinedBodies.length === 0 ? "" : JSON.stringify([
+        this.target.width, this.target.height, pixelRatio,
+        camera.projectionMatrix.elements, camera.matrixWorldInverse.elements,
+        outlinedBodies,
+        [...this.bodies].map(([index, body]) => [
+          index, body.map(({ source }) => [source.visible, source.matrixWorld.elements]),
+        ]),
+      ]);
+      if (key !== this.outlineKey) {
+        this.clearLines();
+        this.outlineKey = "";
+      }
+      if (outlinedBodies.length > 0 && key !== this.outlineKey) {
         const outlinedStyles = new Map(outlinedBodies);
+        let ownerId = 0;
+        const ownerIds = new Map<number, THREE.Vector3>();
         for (const [bodyIndex, body] of this.bodies) {
           const style = outlinedStyles.get(bodyIndex);
           const ownerColor = this.ownerMaterials.get(bodyIndex)?.uniforms.ownerColor.value as
             THREE.Vector4 | undefined;
           if (style) {
-            const rgb = new THREE.Color().setHex(style.color, THREE.LinearSRGBColorSpace);
-            ownerColor?.set(rgb.r, rgb.g, rgb.b, 1);
+            ownerId++;
+            const id = new THREE.Vector3(
+              (ownerId & 255) / 255, ((ownerId >> 8) & 255) / 255, ((ownerId >> 16) & 255) / 255,
+            );
+            ownerIds.set(bodyIndex, id);
+            ownerColor?.set(id.x, id.y, id.z, 1);
           } else {
             ownerColor?.set(0, 0, 0, 0);
           }
@@ -257,15 +269,27 @@ export class BodySilhouettePass {
         this.ownerScene.clear();
         uniforms.useDepth.value = 1;
         for (const [bodyIndex, style] of outlinedBodies) {
-          uniforms.color.value.setHex(style.color, THREE.LinearSRGBColorSpace);
-          uniforms.dashSize.value = style.dashSize * pixelRatio;
-          uniforms.radius.value = Math.min(style.thickness * 1.5 * pixelRatio, MAX_OUTLINE_RADIUS);
-          this.drawBody(renderer, camera, bodyIndex, true, previousTarget);
+          if (!this.drawBody(renderer, camera, bodyIndex, true, this.contourTarget)) continue;
+          const bounds = this.getReadbackBounds(bodyIndex, camera);
+          if (!bounds) continue;
+          const { x, y, width, height } = bounds;
+          const pixels = new Uint8Array(width * height * 4);
+          renderer.readRenderTargetPixels(
+            this.contourTarget, x, y, width, height, pixels,
+          );
+          this.createLines(bodyIndex, style, pixels, pixelRatio, ownerIds.get(bodyIndex)!, bounds);
         }
+        this.outlineKey = key;
+      }
+      if (outlinedBodies.length > 0 && this.lines.size > 0) {
+        this.lineCamera.right = this.target.width / pixelRatio;
+        this.lineCamera.top = this.target.height / pixelRatio;
+        this.lineCamera.updateProjectionMatrix();
+        renderer.setRenderTarget(previousTarget);
+        renderer.render(this.lineScene, this.lineCamera);
       }
       uniforms.useDepth.value = 0;
       uniforms.color.value.setHex(0xff0000, THREE.LinearSRGBColorSpace);
-      uniforms.dashSize.value = 0;
       uniforms.radius.value =
         Math.min(Math.max(1, (group.userData.edgeThickness ?? 1) * 1.5), 3) * pixelRatio;
       for (const bodyIndex of selectedBodies ?? []) {
@@ -279,22 +303,120 @@ export class BodySilhouettePass {
     }
   }
 
+  private getReadbackBounds(
+    bodyIndex: number,
+    camera: THREE.Camera,
+  ): { x: number; y: number; width: number; height: number } | undefined {
+    const width = this.target.width;
+    const height = this.target.height;
+    const full = { x: 0, y: 0, width, height };
+    const projection = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    const transform = new THREE.Matrix4();
+    const point = new THREE.Vector4();
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const { source } of this.bodies.get(bodyIndex) ?? []) {
+      if (!source.visible) continue;
+      if (!source.geometry.boundingBox) source.geometry.computeBoundingBox();
+      const box = source.geometry.boundingBox;
+      if (!box || box.isEmpty()) continue;
+      transform.multiplyMatrices(projection, source.matrixWorld);
+      for (let i = 0; i < 8; i++) {
+        point.set(
+          i & 1 ? box.max.x : box.min.x,
+          i & 2 ? box.max.y : box.min.y,
+          i & 4 ? box.max.z : box.min.z,
+          1,
+        ).applyMatrix4(transform);
+        if (point.w <= 0 || point.z < -point.w) return full;
+        const x = (point.x / point.w * 0.5 + 0.5) * width;
+        const y = (point.y / point.w * 0.5 + 0.5) * height;
+        minX = Math.min(minX, x);
+        maxX = Math.max(maxX, x);
+        minY = Math.min(minY, y);
+        maxY = Math.max(maxY, y);
+      }
+    }
+    if (!Number.isFinite(minX)) return undefined;
+    const x = Math.max(0, Math.floor(minX) - 4);
+    const y = Math.max(0, Math.floor(minY) - 4);
+    const right = Math.min(width, Math.ceil(maxX) + 4);
+    const top = Math.min(height, Math.ceil(maxY) + 4);
+    return right > x && top > y ? { x, y, width: right - x, height: top - y } : undefined;
+  }
+
+  private createLines(
+    bodyIndex: number,
+    style: BodyOutlineStyle,
+    pixels: Uint8Array,
+    pixelRatio: number,
+    ownerId: THREE.Vector3,
+    bounds: { x: number; y: number; width: number; height: number },
+  ): void {
+    const { positions, distances } = traceOutlineContours(
+      pixels, bounds.width, bounds.height, pixelRatio, bounds.x, bounds.y,
+    );
+    if (positions.length === 0) return;
+    const geometry = new LineSegmentsGeometry().setPositions(positions);
+    const distanceBuffer = new THREE.InstancedInterleavedBuffer(new Float32Array(distances), 2, 1);
+    geometry.setAttribute("instanceDistanceStart", new THREE.InterleavedBufferAttribute(distanceBuffer, 1, 0));
+    geometry.setAttribute("instanceDistanceEnd", new THREE.InterleavedBufferAttribute(distanceBuffer, 1, 1));
+    const material = new LineMaterial({
+      color: style.color,
+      linewidth: Math.min(style.thickness * 1.5 * pixelRatio, MAX_OUTLINE_RADIUS) / pixelRatio,
+      dashed: style.dashSize > 0,
+      dashSize: style.dashSize,
+      gapSize: style.dashSize,
+      depthTest: false,
+      depthWrite: false,
+      transparent: true,
+    });
+    material.resolution.set(this.target.width / pixelRatio, this.target.height / pixelRatio);
+    material.onBeforeCompile = (shader) => {
+      shader.uniforms.ownerMask = { value: this.ownerTarget.texture };
+      shader.uniforms.outlineOwner = { value: ownerId };
+      shader.uniforms.outlineSize = { value: new THREE.Vector2(this.target.width, this.target.height) };
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "void main() {",
+        `uniform sampler2D ownerMask;
+         uniform vec3 outlineOwner;
+         uniform vec2 outlineSize;
+         void main() {
+           vec2 outlineUv = gl_FragCoord.xy / outlineSize;
+           vec4 owner = texture2D(ownerMask, outlineUv);
+           if (owner.a > 0.5 && any(greaterThan(abs(owner.rgb - outlineOwner), vec3(0.001)))) discard;`,
+      );
+    };
+    const line = new LineSegments2(geometry, material);
+    line.frustumCulled = false;
+    this.lines.set(bodyIndex, line);
+    this.lineScene.add(line);
+  }
+
+  private clearLines(): void {
+    for (const line of this.lines.values()) {
+      line.geometry.dispose();
+      (line.material as LineMaterial).dispose();
+    }
+    this.lines.clear();
+    this.lineScene.clear();
+  }
+
   private drawBody(
     renderer: THREE.WebGLRenderer,
     camera: THREE.Camera,
     bodyIndex: number,
     depthTested: boolean,
     previousTarget: THREE.WebGLRenderTarget | null,
-  ): void {
+  ): boolean {
     const body = this.bodies.get(bodyIndex);
-    if (!body) return;
+    if (!body) return false;
     for (const { source, mask, outlineMask } of body) {
       if (!source.visible) continue;
       const mesh = depthTested ? outlineMask : mask;
       mesh.matrix.copy(source.matrixWorld);
       this.maskScene.add(mesh);
     }
-    if (this.maskScene.children.length === 0) return;
+    if (this.maskScene.children.length === 0) return false;
     renderer.setRenderTarget(this.target);
     renderer.setClearColor(0x000000, 0);
     renderer.clear(true, true, false);
@@ -302,12 +424,15 @@ export class BodySilhouettePass {
     renderer.setRenderTarget(previousTarget);
     renderer.render(this.overlayScene, this.overlayCamera);
     this.maskScene.clear();
+    return true;
   }
 
   dispose(): void {
     this.bodies.clear();
     this.target.dispose();
     this.ownerTarget.dispose();
+    this.contourTarget.dispose();
+    this.clearLines();
     for (const material of this.ownerMaterials.values()) material.dispose();
     this.ownerMaterials.clear();
     this.outlineMaskMaterial.dispose();
