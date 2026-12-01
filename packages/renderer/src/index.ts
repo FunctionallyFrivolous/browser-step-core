@@ -1078,9 +1078,16 @@ export function setGeometryGroupBodyOutlines(
 ): void {
   const outlines = (group.userData.bodyOutlines ??= new Map<number, BodyOutlineStyle>()) as
     Map<number, BodyOutlineStyle>;
+  const savedStyles = (group.userData.bodyOutlineStyles ??= new Map<number, BodyOutlineStyle>()) as
+    Map<number, BodyOutlineStyle>;
   for (const bodyIndex of bodyIndices) {
-    if (!visible) outlines.delete(bodyIndex);
-    else if (!outlines.has(bodyIndex)) outlines.set(bodyIndex, { ...DEFAULT_BODY_OUTLINE_STYLE });
+    const current = outlines.get(bodyIndex);
+    if (!visible) {
+      if (current) savedStyles.set(bodyIndex, current);
+      outlines.delete(bodyIndex);
+    } else if (!current) {
+      outlines.set(bodyIndex, { ...(savedStyles.get(bodyIndex) ?? DEFAULT_BODY_OUTLINE_STYLE) });
+    }
   }
 }
 

@@ -1777,6 +1777,9 @@ test("body outlines default to black, follow style edits and skip hidden bodies"
   setGeometryGroupBodyOutlines(group, [1], false);
   setGeometryGroupBodyOutlineStyle(group, { color: 0xff }, [1]);
   assert.deepEqual(getGeometryGroupBodyOutlines(group), [2]);
+  setGeometryGroupBodyOutlines(group, [1], true);
+  assert.deepEqual(outlines.get(1), { color: 0x00ff00, thickness: 3, dashSize: 2 });
+  setGeometryGroupBodyOutlines(group, [1], false);
   setGeometryGroupHiddenBodies(group, new Set([2]));
   setGeometryGroupBodyOutlineStyle(group, { color: 0xff }, [2]);
   assert.equal(outlines.get(2).color, 0);
