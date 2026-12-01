@@ -1806,3 +1806,48 @@ test("body outlines default to black, follow style edits and skip hidden bodies"
   pass.dispose();
   disposeGroup(group);
 });
+
+test("self-occlusion outlines use body depth and style without changing selection masks", () => {
+  const group = createGeometryGroup([
+    { faceIndex: 0, bodyIndex: 1, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) },
+    { faceIndex: 1, bodyIndex: 1, positions: new Float32Array([0, 0, 1, 1, 0, 1, 0, 1, 1]), indices: new Uint32Array([0, 1, 2]) },
+  ]);
+  setGeometryGroupBodyOutlines(group, [1], true);
+  setGeometryGroupBodyOutlineStyle(group, { color: 0x00ff00, thickness: 2, dashSize: 3 }, [1]);
+  setGeometryGroupSelection(group, new Set([0, 1]), "object");
+  const pass = new BodySilhouettePass();
+  pass.setSize(100, 100);
+  pass.setGroup(group);
+  const overlays = [];
+  let target = null;
+  const renderer = {
+    getRenderTarget: () => target,
+    setRenderTarget: (value) => { target = value; },
+    getClearColor: (value) => value,
+    getClearAlpha: () => 1,
+    setClearColor: () => {},
+    clear: () => {},
+    render: (scene) => {
+      const material = scene.children[0]?.material;
+      if (target !== null || !material?.uniforms?.useDepth) return;
+      const uniforms = material.uniforms;
+      overlays.push({
+        useDepth: uniforms.useDepth.value,
+        radius: uniforms.radius.value,
+        dashSize: uniforms.dashSize.value,
+        color: uniforms.color.value.getHex(THREE.LinearSRGBColorSpace),
+        shader: material.fragmentShader,
+      });
+    },
+  };
+  pass.render(renderer, new THREE.OrthographicCamera(), 2);
+  assert.deepEqual(overlays.map(({ useDepth, radius, dashSize, color }) =>
+    ({ useDepth, radius, dashSize, color })), [
+    { useDepth: 1, radius: 6, dashSize: 6, color: 0x00ff00 },
+    { useDepth: 0, radius: 3, dashSize: 0, color: 0xff0000 },
+  ]);
+  assert.match(overlays[0].shader, /isSelfOcclusion/);
+  assert.match(overlays[0].shader, /if \(useDepth < 0\.5\) discard/);
+  pass.dispose();
+  disposeGroup(group);
+});
