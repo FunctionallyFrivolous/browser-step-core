@@ -4658,7 +4658,7 @@ void main() {
         float halfReach = max(radius * 0.5, 1.0);
         float nearest = radius + 1.0;
         if (isInside(vUv)) {
-          // Inner half of a junction with another body, drawn in this body's color.
+          // Inner half of the line, centered on the boundary, in this body's color.
           if (useDepth < 0.5) discard;
           for (int x = -6; x <= 6; x++) {
             for (int y = -6; y <= 6; y++) {
@@ -4666,7 +4666,7 @@ void main() {
               float dist = length(offset);
               if (dist <= halfReach && dist < nearest) {
                 vec2 uv = vUv + offset * texel;
-                if (isGeometry(uv) && !isInside(uv)) nearest = dist;
+                if (!isInside(uv)) nearest = dist;
               }
             }
           }
@@ -4682,9 +4682,9 @@ void main() {
             }
           }
           float reach = radius;
-          if (isGeometry(vUv)) {
-            // An outlined neighbor draws its own half of the junction.
-            if (texture2D(owner, vUv).a > 0.5) discard;
+          if (useDepth > 0.5) {
+            // Outer half of the centered line; an outlined neighbor draws its own half.
+            if (isGeometry(vUv) && texture2D(owner, vUv).a > 0.5) discard;
             reach = halfReach;
           }
           if (nearest > reach) discard;
