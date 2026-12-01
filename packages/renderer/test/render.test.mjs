@@ -37,7 +37,9 @@ import {
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TrackballControls } from "three/addons/controls/TrackballControls.js";
 import { BodySilhouettePass } from "../src/body-silhouette.ts";
+import { traceOutlineContours } from "../src/outline-contours.ts";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
+import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { SelectionModel, ViewStateModel } from "../../core/src/index.ts";
 
 test("aligns a view to either side of a plane without changing its framing", () => {
@@ -1795,6 +1797,7 @@ test("body outlines default to black, follow style edits and skip hidden bodies"
     getClearAlpha: () => 1,
     setClearColor: () => {},
     clear: () => {},
+    readRenderTargetPixels: () => {},
     render: (scene) => renders.push(scene.children.length),
   };
   const camera = new THREE.PerspectiveCamera();
@@ -1803,6 +1806,178 @@ test("body outlines default to black, follow style edits and skip hidden bodies"
   setGeometryGroupHiddenBodies(group, new Set());
   pass.render(renderer, camera, 1);
   assert.equal(renders.length, 3);
+  pass.dispose();
+  disposeGroup(group);
+});
+
+test("self-occlusion boundaries become styled lines while selection keeps its mask", () => {
+  const group = createGeometryGroup([
+    { faceIndex: 0, bodyIndex: 1, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) },
+    { faceIndex: 1, bodyIndex: 1, positions: new Float32Array([0, 0, 1, 1, 0, 1, 0, 1, 1]), indices: new Uint32Array([0, 1, 2]) },
+  ]);
+  setGeometryGroupBodyOutlines(group, [1], true);
+  setGeometryGroupBodyOutlineStyle(group, { color: 0x00ff00, thickness: 2, dashSize: 3 }, [1]);
+  setGeometryGroupSelection(group, new Set([0, 1]), "object");
+  const pass = new BodySilhouettePass();
+  pass.setSize(100, 100);
+  pass.setGroup(group);
+  const overlays = [];
+  const lines = [];
+  let readCount = 0;
+  let target = null;
+  const renderer = {
+    getRenderTarget: () => target,
+    setRenderTarget: (value) => { target = value; },
+    getClearColor: (value) => value,
+    getClearAlpha: () => 1,
+    setClearColor: () => {},
+    clear: () => {},
+    readRenderTargetPixels: (target, x, y, width, height, pixels) => {
+      readCount++;
+      pixels[(10 * width + 10) * 4] = 255;
+      pixels[(11 * width + 10) * 4] = 255;
+    },
+    render: (scene) => {
+      if (scene.children[0] instanceof LineSegments2) {
+        lines.push(scene.children[0]);
+        return;
+      }
+      const material = scene.children[0]?.material;
+      if (!material?.uniforms?.useDepth) return;
+      const uniforms = material.uniforms;
+      overlays.push({
+        useDepth: uniforms.useDepth.value,
+        radius: uniforms.radius.value,
+        color: uniforms.color.value.getHex(THREE.LinearSRGBColorSpace),
+        shader: material.fragmentShader,
+      });
+    },
+  };
+  const camera = new THREE.OrthographicCamera();
+  pass.render(renderer, camera, 2);
+  assert.deepEqual(overlays.map(({ useDepth, radius, color }) =>
+    ({ useDepth, radius, color })), [
+    { useDepth: 1, radius: 1, color: 0xff0000 },
+    { useDepth: 0, radius: 3, color: 0xff0000 },
+  ]);
+  assert.match(overlays[0].shader, /isSelfOcclusion/);
+  assert.match(overlays[0].shader, /!isInside\(beforeUv\) \|\| !isInside\(otherUv\) \|\| !isInside\(afterUv\)/);
+  assert.match(overlays[0].shader, /max\(8\.0 \* distance \* max\(slope, otherSlope\), 2\.0 \* pixelSize\)/);
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].material.color.getHex(), 0x00ff00);
+  assert.equal(lines[0].material.linewidth, 3);
+  assert.equal(lines[0].material.dashed, true);
+  assert.equal(lines[0].material.dashSize, 3);
+  assert.deepEqual(Array.from(lines[0].geometry.attributes.instanceDistanceStart.data.array), [0, 0.5, 0.5, 1]);
+  pass.render(renderer, camera, 2);
+  assert.equal(readCount, 1);
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0], lines[1]);
+  let disposed = false;
+  lines[0].geometry.addEventListener("dispose", () => { disposed = true; });
+  setGeometryGroupBodyOutlineStyle(group, { dashSize: 0 }, [1]);
+  pass.render(renderer, camera, 2);
+  assert.equal(readCount, 2);
+  assert.equal(disposed, true);
+  assert.equal(lines[2].material.dashed, false);
+  camera.position.x = 1;
+  camera.updateMatrixWorld();
+  pass.render(renderer, camera, 2);
+  assert.equal(readCount, 3);
+  pass.setSize(120, 100);
+  pass.render(renderer, camera, 2);
+  assert.equal(readCount, 4);
+  setGeometryGroupHiddenBodies(group, new Set([1]));
+  pass.render(renderer, camera, 2);
+  assert.equal(readCount, 4);
+  setGeometryGroupHiddenBodies(group, new Set());
+  pass.render(renderer, camera, 2);
+  assert.equal(readCount, 5);
+  pass.setGroup(group);
+  pass.render(renderer, camera, 2);
+  assert.equal(readCount, 6);
+  pass.dispose();
+  disposeGroup(group);
+});
+
+test("self-occlusion depth scaling tracks camera projection and drawing buffer size", () => {
+  const group = createGeometryGroup([
+    { faceIndex: 0, bodyIndex: 1, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) },
+  ]);
+  setGeometryGroupBodyOutlines(group, [1], true);
+  const pass = new BodySilhouettePass();
+  pass.setGroup(group);
+  let target = null;
+  const projections = [];
+  const renderer = {
+    getRenderTarget: () => target,
+    setRenderTarget: (value) => { target = value; },
+    getClearColor: (value) => value,
+    getClearAlpha: () => 1,
+    setClearColor: () => {},
+    clear: () => {},
+    readRenderTargetPixels: () => {},
+    render: (scene) => {
+      const uniforms = scene.children[0]?.material?.uniforms;
+      if (uniforms?.useDepth?.value === 1 && uniforms?.depthProjection) {
+        projections.push(uniforms.depthProjection.value.toArray());
+      }
+    },
+  };
+  for (const [camera, width, height, perspective] of [
+    [new THREE.OrthographicCamera(-4, 4, 2, -2, 0.1, 100), 200, 100, 0],
+    [new THREE.PerspectiveCamera(45, 2, 0.1, 100), 400, 200, 1],
+  ]) {
+    pass.setSize(width, height);
+    pass.render(renderer, camera, 1);
+    const matrix = camera.projectionMatrix.elements;
+    assert.deepEqual(projections.at(-1), [
+      matrix[10], matrix[14], Math.max(2 / (width * matrix[0]), 2 / (height * matrix[5])), perspective,
+    ]);
+  }
+  assert.equal(projections.length, 2);
+  pass.dispose();
+  disposeGroup(group);
+});
+
+test("traces connected open and closed boundaries with continuous line distances", () => {
+  const width = 6;
+  const pixels = new Uint8Array(width * 6 * 4);
+  const mark = (x, y, channel) => { pixels[(y * width + x) * 4 + channel] = 255; };
+  mark(0, 0, 0);
+  mark(0, 1, 0);
+  mark(2, 2, 0);
+  mark(3, 2, 0);
+  mark(3, 1, 1);
+  mark(3, 2, 1);
+  const contours = traceOutlineContours(pixels, width, 6, 2);
+  assert.equal(contours.positions.length, 36);
+  assert.deepEqual(contours.distances, [0, 0.5, 0.5, 1, 0, 0.5, 0.5, 1, 1, 1.5, 1.5, 2]);
+  const shifted = traceOutlineContours(pixels, width, 6, 2, 20, 10);
+  assert.equal(shifted.positions[0], contours.positions[0] + 10);
+  assert.equal(shifted.positions[1], contours.positions[1] + 5);
+  assert.deepEqual(shifted.distances, contours.distances);
+  assert.deepEqual(traceOutlineContours(new Uint8Array(16), 2, 2, 1), { positions: [], distances: [] });
+});
+
+test("bounds readback to projected body and conservatively handles near-plane crossings", () => {
+  const group = createGeometryGroup([
+    { faceIndex: 0, bodyIndex: 1, positions: new Float32Array([-0.5, -0.5, 0, 0.5, -0.5, 0, 0, 0.5, 0]), indices: new Uint32Array([0, 1, 2]) },
+  ]);
+  const pass = new BodySilhouettePass();
+  pass.setSize(200, 200);
+  pass.setGroup(group);
+  const camera = new THREE.OrthographicCamera(-2, 2, 2, -2, 0.1, 100);
+  camera.position.z = 5;
+  camera.updateMatrixWorld();
+  group.updateWorldMatrix(true, true);
+  assert.deepEqual(pass.getReadbackBounds(1, camera), { x: 71, y: 71, width: 58, height: 58 });
+  group.position.x = 20;
+  group.updateWorldMatrix(true, true);
+  assert.equal(pass.getReadbackBounds(1, camera), undefined);
+  group.position.set(0, 0, 5);
+  group.updateWorldMatrix(true, true);
+  assert.deepEqual(pass.getReadbackBounds(1, camera), { x: 0, y: 0, width: 200, height: 200 });
   pass.dispose();
   disposeGroup(group);
 });
