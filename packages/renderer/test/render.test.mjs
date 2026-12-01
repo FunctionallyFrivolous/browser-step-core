@@ -9,6 +9,7 @@ import {
   getEdgeIndicesForFaces,
   getGeometryGroupEdgeDashSize,
   getGeometryGroupEdgeStyle,
+  getGeometryGroupFaceEdgeStyle,
   getGeometryGroupFaceStyle,
   fitCameraToBounds,
   fitOrthographicCameraToBounds,
@@ -776,6 +777,9 @@ test("reads face and edge styles independently of selection highlights", () => {
   assert.deepEqual(getGeometryGroupFaceStyle(group, 1), { color: 0x123456, opacity: 0.8 });
   assert.deepEqual(getGeometryGroupEdgeStyle(group, 0), { color: 0x654321, thickness: 2.5, dashSize: 3 });
   assert.deepEqual(getGeometryGroupEdgeStyle(group, 1), { color: 0, thickness: 1, dashSize: 0 });
+  assert.deepEqual(getGeometryGroupFaceEdgeStyle(group, 0), { color: 0x654321, thickness: 2.5, dashSize: 3 });
+  assert.deepEqual(getGeometryGroupFaceEdgeStyle(group, 1), { color: 0, thickness: 1, dashSize: 0 });
+  assert.equal(getGeometryGroupFaceEdgeStyle(group, 99), undefined);
   assert.equal(getGeometryGroupFaceStyle(group, 99), undefined);
   assert.equal(getGeometryGroupEdgeStyle(group, 99), undefined);
 
@@ -785,6 +789,22 @@ test("reads face and edge styles independently of selection highlights", () => {
   setGeometryGroupShading(group, "original");
   assert.equal(getGeometryGroupFaceStyle(group, 0).opacity, 0);
   assert.deepEqual(getGeometryGroupEdgeStyle(group, 0), { color: 0x654321, thickness: 0, dashSize: 0 });
+  disposeGroup(group);
+});
+
+test("reads face boundary styles without topological edge geometry", () => {
+  const group = createGeometryGroup([{
+    faceIndex: 4,
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+    indices: new Uint32Array([0, 1, 2]),
+  }]);
+  setGeometryGroupEdgeColor(group, 0x012345, [4]);
+  setGeometryGroupEdgeThickness(group, 2);
+  setGeometryGroupEdgeDashSize(group, 4, [4]);
+  setGeometryGroupSelection(group, new Set([4]), "face");
+  assert.deepEqual(getGeometryGroupFaceEdgeStyle(group, 4), {
+    color: 0x012345, thickness: 2, dashSize: 4,
+  });
   disposeGroup(group);
 });
 
