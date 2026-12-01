@@ -11,6 +11,7 @@ export interface BodyOutlineStyle {
 }
 
 const MAX_OUTLINE_RADIUS = 6;
+const MIN_SELF_OCCLUSION_LENGTH = 3;
 
 function createDepthTarget(): THREE.WebGLRenderTarget {
   const target = new THREE.WebGLRenderTarget(1, 1, {
@@ -110,11 +111,14 @@ export class BodySilhouettePass {
           bool inside = isInside(vUv);
           bool rightInside = isInside(right);
           bool upInside = isInside(up);
-          bool vertical = right.x < 1.0 && (inside != rightInside ||
-            (inside && rightInside && isSelfOcclusion(vUv, vec2(texel.x, 0.0), 1.0)));
-          bool horizontal = up.y < 1.0 && (inside != upInside ||
-            (inside && upInside && isSelfOcclusion(vUv, vec2(0.0, texel.y), 1.0)));
-          gl_FragColor = vec4(vertical ? 1.0 : 0.0, horizontal ? 1.0 : 0.0, 0.0, 1.0);
+          bool verticalSelf = right.x < 1.0 && inside && rightInside &&
+            isSelfOcclusion(vUv, vec2(texel.x, 0.0), 1.0);
+          bool horizontalSelf = up.y < 1.0 && inside && upInside &&
+            isSelfOcclusion(vUv, vec2(0.0, texel.y), 1.0);
+          bool vertical = right.x < 1.0 && (inside != rightInside || verticalSelf);
+          bool horizontal = up.y < 1.0 && (inside != upInside || horizontalSelf);
+          gl_FragColor = vec4(vertical ? 1.0 : 0.0, horizontal ? 1.0 : 0.0,
+            (verticalSelf ? 64.0 / 255.0 : 0.0) + (horizontalSelf ? 128.0 / 255.0 : 0.0), 1.0);
           return;
         }
         float nearest = radius + 1.0;
@@ -353,7 +357,7 @@ export class BodySilhouettePass {
     bounds: { x: number; y: number; width: number; height: number },
   ): void {
     const { positions, distances } = traceOutlineContours(
-      pixels, bounds.width, bounds.height, pixelRatio, bounds.x, bounds.y,
+      pixels, bounds.width, bounds.height, pixelRatio, bounds.x, bounds.y, MIN_SELF_OCCLUSION_LENGTH,
     );
     if (positions.length === 0) return;
     const geometry = new LineSegmentsGeometry().setPositions(positions);
