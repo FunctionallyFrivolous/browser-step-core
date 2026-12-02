@@ -1448,7 +1448,7 @@ export function createStepRenderer(
   let camera: THREE.PerspectiveCamera | THREE.OrthographicCamera =
     new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 100000);
   camera.position.set(1.8, 1.8, 2.4);
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
   renderer.autoClear = false;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
