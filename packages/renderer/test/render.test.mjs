@@ -2020,6 +2020,26 @@ test("outline depth passes use and decode logarithmic perspective depth", () => 
   disposeGroup(group);
 });
 
+test("face materials preserve polygon offset with logarithmic perspective depth", () => {
+  const group = createGeometryGroup([
+    { faceIndex: 0, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) },
+  ]);
+  const face = group.children.find((child) => child instanceof THREE.Mesh && !child.userData.isEdgeLine);
+  for (const shading of ["flat", "original"]) {
+    setGeometryGroupShading(group, shading);
+    const material = face.material;
+    const shader = { fragmentShader: "#include <logdepthbuf_fragment>" };
+    material.onBeforeCompile(shader, {});
+    assert.equal(material.polygonOffsetFactor, 1);
+    assert.equal(material.polygonOffsetUnits, 1);
+    assert.match(shader.fragmentShader, /#include <logdepthbuf_fragment>/);
+    assert.match(shader.fragmentShader, /if \(vIsPerspective > 0\.5\)/);
+    assert.match(shader.fragmentShader, /dFdx\(logDepth\)/);
+    assert.match(shader.fragmentShader, /1\.0 \/ 16777215\.0/);
+  }
+  disposeGroup(group);
+});
+
 test("traces connected open and closed boundaries with continuous line distances", () => {
   const width = 6;
   const pixels = new Uint8Array(width * 6 * 4);
