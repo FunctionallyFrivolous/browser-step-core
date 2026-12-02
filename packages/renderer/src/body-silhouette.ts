@@ -58,6 +58,7 @@ export class BodySilhouettePass {
       sceneDepth: { value: this.ownerTarget.depthTexture },
       useDepth: { value: 0 },
       depthProjection: { value: new THREE.Vector4() },
+      logDepthFar: { value: 0 },
       color: { value: new THREE.Color(1, 0, 0) },
     },
     vertexShader: `
@@ -75,6 +76,7 @@ export class BodySilhouettePass {
       uniform sampler2D sceneDepth;
       uniform float useDepth;
       uniform vec4 depthProjection;
+      uniform float logDepthFar;
       uniform vec3 color;
       varying vec2 vUv;
       bool isInside(vec2 uv) {
@@ -82,7 +84,11 @@ export class BodySilhouettePass {
         return useDepth < 0.5 || texture2D(bodyDepth, uv).r <= texture2D(sceneDepth, uv).r + 0.00001;
       }
       float viewDepth(vec2 uv) {
-        float ndcDepth = texture2D(bodyDepth, uv).r * 2.0 - 1.0;
+        float sampledDepth = texture2D(bodyDepth, uv).r;
+        if (depthProjection.w > 0.5 && logDepthFar > 0.0) {
+          return exp2(sampledDepth * logDepthFar) - 1.0;
+        }
+        float ndcDepth = sampledDepth * 2.0 - 1.0;
         return depthProjection.w > 0.5
           ? depthProjection.y / (ndcDepth + depthProjection.x)
           : (depthProjection.y - ndcDepth) / depthProjection.x;
@@ -178,13 +184,18 @@ export class BodySilhouettePass {
         ownerMaterial = new THREE.ShaderMaterial({
           uniforms: { ownerColor: { value: new THREE.Vector4() } },
           vertexShader: `
+            #include <common>
+            #include <logdepthbuf_pars_vertex>
             void main() {
               gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+              #include <logdepthbuf_vertex>
             }
           `,
           fragmentShader: `
             uniform vec4 ownerColor;
+            #include <logdepthbuf_pars_fragment>
             void main() {
+              #include <logdepthbuf_fragment>
               gl_FragColor = ownerColor;
             }
           `,
@@ -225,6 +236,8 @@ export class BodySilhouettePass {
       Math.max(2 / (this.target.width * projection[0]), 2 / (this.target.height * projection[5])),
       camera instanceof THREE.PerspectiveCamera ? 1 : 0,
     );
+    uniforms.logDepthFar.value = renderer.capabilities?.logarithmicDepthBuffer &&
+      camera instanceof THREE.PerspectiveCamera ? Math.log2(camera.far + 1) : 0;
     try {
       const key = outlinedBodies.length === 0 ? "" : JSON.stringify([
         this.target.width, this.target.height, pixelRatio,

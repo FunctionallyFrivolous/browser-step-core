@@ -584,8 +584,8 @@ function createFaceMaterial(
   color: number,
   opacity: number,
 ): THREE.MeshBasicMaterial | THREE.MeshStandardMaterial {
-  if (shadingMode === "flat") {
-    return new THREE.MeshBasicMaterial({
+  const material = shadingMode === "flat"
+    ? new THREE.MeshBasicMaterial({
       color,
       side: THREE.DoubleSide,
       transparent: opacity < 1,
@@ -595,21 +595,34 @@ function createFaceMaterial(
       polygonOffset: true,
       polygonOffsetFactor: 1,
       polygonOffsetUnits: 1,
+    })
+    : new THREE.MeshStandardMaterial({
+      color,
+      metalness: 0.1,
+      roughness: 0.65,
+      side: THREE.DoubleSide,
+      transparent: opacity < 1,
+      opacity,
+      depthTest: true,
+      depthWrite: opacity >= 1,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
     });
-  }
-  return new THREE.MeshStandardMaterial({
-    color,
-    metalness: 0.1,
-    roughness: 0.65,
-    side: THREE.DoubleSide,
-    transparent: opacity < 1,
-    opacity,
-    depthTest: true,
-    depthWrite: opacity >= 1,
-    polygonOffset: true,
-    polygonOffsetFactor: 1,
-    polygonOffsetUnits: 1,
-  });
+  // Writing logarithmic gl_FragDepth bypasses the hardware polygon offset.
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <logdepthbuf_fragment>",
+      `#include <logdepthbuf_fragment>
+      #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
+        if (vIsPerspective > 0.5) {
+          float logDepth = log2(vFragDepth) * logDepthBufFC * 0.5;
+          gl_FragDepth += max(abs(dFdx(logDepth)), abs(dFdy(logDepth))) + 1.0 / 16777215.0;
+        }
+      #endif`,
+    );
+  };
+  return material;
 }
 
 function setFaceMaterialOpacity(
@@ -1448,7 +1461,7 @@ export function createStepRenderer(
   let camera: THREE.PerspectiveCamera | THREE.OrthographicCamera =
     new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 100000);
   camera.position.set(1.8, 1.8, 2.4);
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
   renderer.autoClear = false;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;

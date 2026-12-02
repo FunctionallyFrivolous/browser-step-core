@@ -1960,6 +1960,86 @@ test("self-occlusion depth scaling tracks camera projection and drawing buffer s
   disposeGroup(group);
 });
 
+test("outline depth passes use and decode logarithmic perspective depth", () => {
+  const group = createGeometryGroup([
+    { faceIndex: 0, bodyIndex: 1, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) },
+  ]);
+  setGeometryGroupBodyOutlines(group, [1], true);
+  const pass = new BodySilhouettePass();
+  pass.setGroup(group);
+  pass.setSize(100, 100);
+  let target = null;
+  const logDepthValues = [];
+  let ownerMaterial;
+  let overlayMaterial;
+  const renderer = {
+    capabilities: { logarithmicDepthBuffer: true },
+    getRenderTarget: () => target,
+    setRenderTarget: (value) => { target = value; },
+    getClearColor: (value) => value,
+    getClearAlpha: () => 1,
+    setClearColor: () => {},
+    clear: () => {},
+    readRenderTargetPixels: () => {},
+    render: (scene) => {
+      const material = scene.children[0]?.material;
+      if (material?.uniforms?.ownerColor) ownerMaterial = material;
+      if (material?.uniforms?.useDepth?.value === 1) {
+        overlayMaterial = material;
+        logDepthValues.push(material.uniforms.logDepthFar.value);
+      }
+    },
+  };
+  const perspective = new THREE.PerspectiveCamera(45, 1, 0.001, 10000);
+  pass.render(renderer, perspective, 1);
+  const coefficient = logDepthValues.at(-1);
+  assert.equal(coefficient, Math.log2(perspective.far + 1));
+  for (const distance of [0.01, 1, 100, 9999]) {
+    const encoded = Math.log2(1 + distance) / coefficient;
+    assert.ok(Math.abs((2 ** (encoded * coefficient) - 1) - distance) < 1e-8);
+  }
+  const distance = 100;
+  const levels = 2 ** 24 - 1;
+  const quantize = (depth) => Math.round(depth * levels) / levels;
+  const standardDepth = (new THREE.Vector3(0, 0, -distance).applyMatrix4(perspective.projectionMatrix).z + 1) / 2;
+  const standardNdc = 2 * quantize(standardDepth) - 1;
+  const matrix = perspective.projectionMatrix.elements;
+  const standardDistance = matrix[14] / (standardNdc + matrix[10]);
+  const logDistance = 2 ** (quantize(Math.log2(1 + distance) / coefficient) * coefficient) - 1;
+  assert.ok(Math.abs(logDistance - distance) < Math.abs(standardDistance - distance) / 100);
+  assert.match(ownerMaterial.vertexShader, /#include <logdepthbuf_vertex>/);
+  assert.match(ownerMaterial.fragmentShader, /#include <logdepthbuf_fragment>/);
+  assert.match(overlayMaterial.fragmentShader, /exp2\(sampledDepth \* logDepthFar\) - 1\.0/);
+
+  pass.render(renderer, new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 100), 1);
+  assert.equal(logDepthValues.at(-1), 0);
+  renderer.capabilities.logarithmicDepthBuffer = false;
+  pass.render(renderer, perspective, 1);
+  assert.equal(logDepthValues.at(-1), 0);
+  pass.dispose();
+  disposeGroup(group);
+});
+
+test("face materials preserve polygon offset with logarithmic perspective depth", () => {
+  const group = createGeometryGroup([
+    { faceIndex: 0, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) },
+  ]);
+  const face = group.children.find((child) => child instanceof THREE.Mesh && !child.userData.isEdgeLine);
+  for (const shading of ["flat", "original"]) {
+    setGeometryGroupShading(group, shading);
+    const material = face.material;
+    const shader = { fragmentShader: "#include <logdepthbuf_fragment>" };
+    material.onBeforeCompile(shader, {});
+    assert.equal(material.polygonOffsetFactor, 1);
+    assert.equal(material.polygonOffsetUnits, 1);
+    assert.match(shader.fragmentShader, /#include <logdepthbuf_fragment>/);
+    assert.match(shader.fragmentShader, /if \(vIsPerspective > 0\.5\)/);
+    assert.match(shader.fragmentShader, /dFdx\(logDepth\)/);
+    assert.match(shader.fragmentShader, /1\.0 \/ 16777215\.0/);
+  }
+  disposeGroup(group);
+});
+
 test("traces connected open and closed boundaries with continuous line distances", () => {
   const width = 6;
   const pixels = new Uint8Array(width * 6 * 4);
