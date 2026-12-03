@@ -5,7 +5,7 @@ import type {
 type Vec = [number, number, number];
 type Incident = { index: number; edge: TopoDS_Edge };
 const angularTolerance = 1e-5;
-export const DEFAULT_SMOOTH_EDGE_ANGLE_DEGREES = 3;
+export const DEFAULT_SMOOTH_EDGE_ANGLE_DEGREES = 4;
 
 function angularDifference(a: Vec, b: Vec): number {
   const al = Math.hypot(...a);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { LibcascadeKernel } from "../src/index.ts";
+import { DEFAULT_SMOOTH_EDGE_ANGLE_DEGREES, LibcascadeKernel } from "../src/index.ts";
 import { tangentFaces } from "../src/tangency.ts";
 
 // Sew three quarter-cylinder patches. The middle patch reverses U so its
@@ -262,10 +262,11 @@ test("uses the supplied angle threshold for geometric smoothness", async () => {
   const kernel = new LibcascadeKernel();
   await kernel.initialize();
   const { oc } = kernel;
-  const { shape, sharedEdgeIndex } = nearlyTangentShape(oc, 0.1);
+  const { shape, sharedEdgeIndex } = nearlyTangentShape(oc, 3.5);
   try {
-    const strict = tangentFaces(oc, shape, 0.05);
-    const permissive = tangentFaces(oc, shape, 0.2);
+    const strict = tangentFaces(oc, shape, 3);
+    const permissive = tangentFaces(oc, shape);
+    assert.equal(DEFAULT_SMOOTH_EDGE_ANGLE_DEGREES, 4);
     assert.ok(!strict.smoothEdges.includes(sharedEdgeIndex));
     assert.ok(permissive.smoothEdges.includes(sharedEdgeIndex));
     for (const invalid of [-1, 90.1, NaN, Infinity]) {
