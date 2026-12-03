@@ -405,8 +405,8 @@ test("queries reject missing models and invalid topology indices", async () => {
   assert.throws(() => kernel.getTangentFaces(0), /No STEP geometry/);
   assert.throws(() => kernel.getTangentEdges(0), /No STEP geometry/);
   assert.throws(() => kernel.getSmoothEdges(), /No STEP geometry/);
-  assert.throws(() => kernel.getSmoothEdges(-1), RangeError);
   await kernel.loadStep(await readFile(new URL("./fixtures/sample.step", import.meta.url)));
+  assert.throws(() => kernel.getSmoothEdges(-1), RangeError);
   for (const index of [-1, 6, 0.5, NaN]) assert.throws(() => kernel.getTangentFaces(index), RangeError);
   for (const index of [-1, 12, 0.5, NaN]) assert.throws(() => kernel.getTangentEdges(index), RangeError);
 });
