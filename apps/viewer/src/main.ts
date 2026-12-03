@@ -534,7 +534,7 @@ edgeDashSlider.addEventListener("input", () => {
   if (faces.length === 0 && edges.length === 0) globalEdgeDashSize = size;
   updateEdgeDashControl();
 });
-selectSmoothEdgesButton.addEventListener("click", () => {
+function selectVisibleSmoothEdges(): void {
   const visibleFaceIndices = [...bodyFaces]
     .filter(([bodyIndex]) => !hiddenBodies.has(bodyIndex))
     .flatMap(([, faceIndices]) => faceIndices);
@@ -552,6 +552,10 @@ selectSmoothEdgesButton.addEventListener("click", () => {
   renderer.setSelectedEdges([...selectedEdgeIndices]);
   if (smoothEdges.length > 0) updateSelectedEdgeControls(smoothEdges[0]);
   updateSelectionStatus();
+}
+
+selectSmoothEdgesButton.addEventListener("click", () => {
+  selectVisibleSmoothEdges();
 });
 
 fileInput.addEventListener("change", async () => {

@@ -5,14 +5,20 @@ import type {
 type Vec = [number, number, number];
 type Incident = { index: number; edge: TopoDS_Edge };
 const angularTolerance = 1e-5;
+export const DEFAULT_SMOOTH_EDGE_ANGLE_DEGREES = 4;
 
-function parallel(a: Vec, b: Vec): boolean {
+function angularDifference(a: Vec, b: Vec): number {
   const al = Math.hypot(...a);
   const bl = Math.hypot(...b);
-  if (!Number.isFinite(al) || !Number.isFinite(bl) || al < 1e-14 || bl < 1e-14) return false;
+  if (!Number.isFinite(al) || !Number.isFinite(bl) || al < 1e-14 || bl < 1e-14) return Infinity;
   const [x, y, z] = a.map((v) => v / al);
   const [u, v, w] = b.map((n) => n / bl);
-  return Math.hypot(y * w - z * v, z * u - x * w, x * v - y * u) <= angularTolerance;
+  const cross = Math.hypot(y * w - z * v, z * u - x * w, x * v - y * u);
+  return Math.atan2(cross, Math.abs(x * u + y * v + z * w));
+}
+
+function parallel(a: Vec, b: Vec): boolean {
+  return angularDifference(a, b) <= angularTolerance;
 }
 
 export function component(start: number, graph: number[][]): number[] {
@@ -41,6 +47,7 @@ function connect(graph: number[][], a: number, b: number): void {
 
 function facePairTangent(
   oc: OpenCascadeInstance, a: Incident, b: Incident, faces: TopoDS_Face[],
+  maximumAngularDifference: number,
 ): boolean {
   if (oc.BRep_Tool.Degenerated(a.edge)) return false;
   let c1: InstanceType<OpenCascadeInstance["BRepAdaptor_Curve2d"]> | undefined;
@@ -48,33 +55,42 @@ function facePairTangent(
   let s1: InstanceType<OpenCascadeInstance["BRepAdaptor_Surface"]> | undefined;
   let s2: InstanceType<OpenCascadeInstance["BRepAdaptor_Surface"]> | undefined;
   try {
-    if (!oc.BRep_Tool.SameParameter(a.edge)) return false;
+    if (oc.BRep_Tool.Continuity(a.edge, faces[a.index], faces[b.index]) !==
+        oc.GeomAbs_Shape.GeomAbs_C0) return true;
     c1 = new oc.BRepAdaptor_Curve2d(a.edge, faces[a.index]);
     c2 = new oc.BRepAdaptor_Curve2d(b.edge, faces[b.index]);
     s1 = new oc.BRepAdaptor_Surface(faces[a.index]);
     s2 = new oc.BRepAdaptor_Surface(faces[b.index]);
     const first = c1.FirstParameter(), last = c1.LastParameter();
     const first2 = c2.FirstParameter(), last2 = c2.LastParameter();
-    const scale = Math.max(1, Math.abs(first), Math.abs(last));
     if (![first, last, first2, last2].every(Number.isFinite) || last <= first ||
-        Math.abs(first - first2) > 1e-9 * scale || Math.abs(last - last2) > 1e-9 * scale) return false;
+        last2 <= first2) return false;
     const tolerance = Math.max(oc.BRep_Tool.Tolerance(a.edge),
       oc.BRep_Tool.Tolerance(faces[a.index]), oc.BRep_Tool.Tolerance(faces[b.index]), 1e-7);
-    for (let i = 0; i <= 20; i++) {
-      const fraction = 0.01 + 0.98 * i / 20;
-      const parameter = first + (last - first) * fraction;
-      const uv1 = c1.Value(parameter);
-      try {
-        const uv2 = c2.Value(parameter);
+    const matches = (reversed: boolean): boolean => {
+      let maximumNormalDifference = 0;
+      for (let i = 0; i <= 20; i++) {
+        const fraction = 0.01 + 0.98 * i / 20;
+        const parameter1 = first + (last - first) * fraction;
+        const parameter2 = reversed
+          ? last2 - (last2 - first2) * fraction
+          : first2 + (last2 - first2) * fraction;
+        const uv1 = c1!.Value(parameter1);
         try {
-          const p1 = surfaceSample(oc, s1, uv1.X(), uv1.Y());
-          const p2 = surfaceSample(oc, s2, uv2.X(), uv2.Y());
-          if (Math.hypot(...p1.point.map((v, n) => v - p2.point[n])) > 2 * tolerance ||
-              !parallel(p1.normal, p2.normal)) return false;
-        } finally { uv2.delete(); }
-      } finally { uv1.delete(); }
-    }
-    return true;
+          const uv2 = c2!.Value(parameter2);
+          try {
+            const p1 = surfaceSample(oc, s1!, uv1.X(), uv1.Y());
+            const p2 = surfaceSample(oc, s2!, uv2.X(), uv2.Y());
+            if (Math.hypot(...p1.point.map((v, n) => v - p2.point[n])) > 2 * tolerance) return false;
+            maximumNormalDifference = Math.max(
+              maximumNormalDifference, angularDifference(p1.normal, p2.normal),
+            );
+          } finally { uv2.delete(); }
+        } finally { uv1.delete(); }
+      }
+      return maximumNormalDifference <= maximumAngularDifference;
+    };
+    return matches(false) || matches(true);
   } catch {
     // Missing pcurves or singular/undefined derivatives cannot establish tangency.
     return false;
@@ -102,7 +118,13 @@ function surfaceSample(
 
 export function tangentFaces(
   oc: OpenCascadeInstance, shape: TopoDS_Shape,
+  maximumAngularDifferenceDegrees = DEFAULT_SMOOTH_EDGE_ANGLE_DEGREES,
 ): { graph: number[][]; smoothEdges: number[] } {
+  if (!Number.isFinite(maximumAngularDifferenceDegrees) ||
+      maximumAngularDifferenceDegrees < 0 || maximumAngularDifferenceDegrees > 90) {
+    throw new RangeError("Smooth-edge angle must be between 0 and 90 degrees.");
+  }
+  const maximumAngularDifference = maximumAngularDifferenceDegrees * Math.PI / 180;
   const map = new oc.NCollection_IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher();
   try {
     oc.TopExp.MapShapes(shape, oc.TopAbs_ShapeEnum.TopAbs_EDGE, map);
@@ -115,7 +137,7 @@ export function tangentFaces(
         finally { edge.delete(); }
       } finally { key.delete(); }
     }
-    if (!needsNormalization) return buildFaceGraph(oc, shape);
+    if (!needsNormalization) return buildFaceGraph(oc, shape, maximumAngularDifference);
 
     // Copy the entire topology so pcurve surface references remain paired with
     // their copied faces; normalization must never alter the authoritative BRep.
@@ -127,12 +149,12 @@ export function tangentFaces(
           oc.BRepLib.SameParameter(copy, 1e-7, false);
           verifyFaceOrder(oc, shape, copy, copier);
           verifyEdgeOrder(oc, shape, copy, copier);
-          return buildFaceGraph(oc, copy);
+          return buildFaceGraph(oc, copy, maximumAngularDifference);
         } finally { copy.delete(); }
       } finally { copier.delete(); }
     } catch {
       // Unsupported or failed repairs are excluded by buildFaceGraph.
-      return buildFaceGraph(oc, shape);
+      return buildFaceGraph(oc, shape, maximumAngularDifference);
     }
   } finally { map.delete(); }
 }
@@ -181,7 +203,7 @@ function verifyFaceOrder(
 }
 
 function buildFaceGraph(
-  oc: OpenCascadeInstance, shape: TopoDS_Shape,
+  oc: OpenCascadeInstance, shape: TopoDS_Shape, maximumAngularDifference: number,
 ): { graph: number[][]; smoothEdges: number[] } {
   const edgeMap = new oc.NCollection_IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher();
   const faces: TopoDS_Face[] = [];
@@ -217,7 +239,8 @@ function buildFaceGraph(
       let isSmooth = false;
       for (let i = 0; i < group.length; i++) {
         for (let j = i + 1; j < group.length; j++) {
-          if (group[i].index !== group[j].index && facePairTangent(oc, group[i], group[j], faces)) {
+          if (group[i].index !== group[j].index &&
+              facePairTangent(oc, group[i], group[j], faces, maximumAngularDifference)) {
             connect(graph, group[i].index, group[j].index);
             isSmooth = true;
           }

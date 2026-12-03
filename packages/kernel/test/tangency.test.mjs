@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { LibcascadeKernel } from "../src/index.ts";
+import { DEFAULT_SMOOTH_EDGE_ANGLE_DEGREES, LibcascadeKernel } from "../src/index.ts";
+import { tangentFaces } from "../src/tangency.ts";
 
 // Sew three quarter-cylinder patches. The middle patch reverses U so its
 // circular boundary curves have the opposite parameter direction.
@@ -46,6 +47,79 @@ async function curvedFixture(kernel) {
   }
 }
 
+function nearlyTangentShape(oc, angleDegrees = 0.1) {
+  const firstAxis = new oc.gp_Ax3();
+  const origin = new oc.gp_Pnt();
+  const xDirection = new oc.gp_Dir(1, 0, 0);
+  const angle = angleDegrees * Math.PI / 180;
+  const normal = new oc.gp_Dir(0, -Math.sin(angle), Math.cos(angle));
+  const secondAxis = new oc.gp_Ax3(origin, normal, xDirection);
+  const firstPlane = new oc.gp_Pln(firstAxis);
+  const secondPlane = new oc.gp_Pln(secondAxis);
+  const sewing = new oc.BRepBuilderAPI_Sewing();
+  const toleranceBuilder = new oc.BRep_Builder();
+  const builders = [];
+  const faces = [];
+  try {
+    sewing.SetTolerance(0.005);
+    for (const [plane, vMin, vMax] of [[firstPlane, 0, 1], [secondPlane, -1, 0]]) {
+      const builder = new oc.BRepBuilderAPI_MakeFace(plane, -1, 1, vMin, vMax);
+      builders.push(builder);
+      const face = builder.Face();
+      faces.push(face);
+      sewing.Add(face);
+    }
+    sewing.Perform();
+    const shape = sewing.SewedShape();
+    const edgeMap = new oc.NCollection_IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher();
+    try {
+      oc.TopExp.MapShapes(shape, oc.TopAbs_ShapeEnum.TopAbs_EDGE, edgeMap);
+      const sharedIndices = [];
+      const faceExplorer = new oc.TopExp_Explorer(shape, oc.TopAbs_ShapeEnum.TopAbs_FACE);
+      try {
+        while (faceExplorer.More()) {
+          const current = faceExplorer.Current();
+          const face = oc.TopoDS.Face(current);
+          current.delete();
+          const edgeExplorer = new oc.TopExp_Explorer(face, oc.TopAbs_ShapeEnum.TopAbs_EDGE);
+          try {
+            while (edgeExplorer.More()) {
+              const edge = edgeExplorer.Current();
+              try { sharedIndices.push(edgeMap.FindIndex(edge) - 1); }
+              finally { edge.delete(); }
+              edgeExplorer.Next();
+            }
+          } finally { edgeExplorer.delete(); face.delete(); }
+          faceExplorer.Next();
+        }
+      } finally { faceExplorer.delete(); }
+      const sharedEdgeIndex = [...new Set(sharedIndices)].find((index) =>
+        sharedIndices.filter((candidate) => candidate === index).length > 1,
+      );
+      assert.notEqual(sharedEdgeIndex, undefined);
+      const edgeShape = edgeMap.FindKey(sharedEdgeIndex + 1);
+      try {
+        const edge = oc.TopoDS.Edge(edgeShape);
+        try {
+          const currentTolerance = oc.BRep_Tool.Tolerance(edge);
+          toleranceBuilder.UpdateEdge(edge, Math.max(0.005, currentTolerance + 0.005));
+        }
+        finally { edge.delete(); }
+      } finally { edgeShape.delete(); }
+      return { shape, sharedEdgeIndex };
+    } catch (error) {
+      shape.delete();
+      throw error;
+    } finally { edgeMap.delete(); }
+  } finally {
+    for (const face of faces) face.delete();
+    for (const builder of builders) builder.delete();
+    toleranceBuilder.delete(); sewing.delete();
+    secondPlane.delete(); firstPlane.delete(); secondAxis.delete(); firstAxis.delete();
+    normal.delete(); xDirection.delete(); origin.delete();
+  }
+}
+
 function hasOppositeCurveDirections(kernel, indices) {
   const { oc, shape } = kernel;
   const map = new oc.NCollection_IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher();
@@ -81,7 +155,7 @@ function hasOppositeCurveDirections(kernel, indices) {
   }
 }
 
-function reparameterizeSharedEdge(kernel) {
+function reparameterizeSharedEdge(kernel, sameParameter = false) {
   const { oc, shape } = kernel;
   const faces = [];
   const explorer = new oc.TopExp_Explorer(shape, oc.TopAbs_ShapeEnum.TopAbs_FACE);
@@ -116,9 +190,9 @@ function reparameterizeSharedEdge(kernel) {
                 builder.UpdateEdge(edge, pcurve, faces[1], 1e-7);
                 builder.Range(edge, faces[1], 0, 6);
                 builder.SameRange(edge, false);
-                builder.SameParameter(edge, false);
+                builder.SameParameter(edge, sameParameter);
               } finally { pcurve.delete(); }
-              assert.equal(oc.BRep_Tool.SameParameter(edge), false);
+              assert.equal(oc.BRep_Tool.SameParameter(edge), sameParameter);
               return { edge: oc.TopoDS.Edge(edge), face: oc.TopoDS.Face(faces[1]) };
             } finally {
               builder.delete(); mults.delete(); knots.delete(); poles.delete();
@@ -157,6 +231,132 @@ test("normalizes differently parameterized pcurves without modifying the loaded 
     assert.equal(oc.BRep_Tool.SameParameter(edge), false);
     assert.deepEqual(snapshot(), before);
   } finally { face.delete(); edge.delete(); }
+});
+
+test("matches smooth faces with different p-curve parameter ranges", async () => {
+  const kernel = new LibcascadeKernel();
+  await kernel.loadStep(await curvedFixture(kernel));
+  const { edge, face } = reparameterizeSharedEdge(kernel, true);
+  try {
+    const meshes = kernel.getTessellation();
+    const secondFaceEdges = new Set(meshes[1].edges.map((item) => item.edgeIndex));
+    const sharedEdge = meshes[0].edges.find((item) => secondFaceEdges.has(item.edgeIndex)).edgeIndex;
+    assert.deepEqual(kernel.getTangentFaces(0), [0, 1, 2]);
+    assert.ok(kernel.getSmoothEdges().includes(sharedEdge));
+  } finally { face.delete(); edge.delete(); }
+});
+
+test("accepts near-tangent faces within the BRep tolerance", async () => {
+  const kernel = new LibcascadeKernel();
+  await kernel.initialize();
+  const { oc } = kernel;
+  const { shape, sharedEdgeIndex } = nearlyTangentShape(oc);
+  try {
+    const result = tangentFaces(oc, shape);
+    assert.deepEqual(result.graph, [[1], [0]]);
+    assert.ok(result.smoothEdges.includes(sharedEdgeIndex));
+  } finally { shape.delete(); }
+});
+
+test("uses the supplied angle threshold for geometric smoothness", async () => {
+  const kernel = new LibcascadeKernel();
+  await kernel.initialize();
+  const { oc } = kernel;
+  const { shape, sharedEdgeIndex } = nearlyTangentShape(oc, 3.5);
+  try {
+    const strict = tangentFaces(oc, shape, 3);
+    const permissive = tangentFaces(oc, shape);
+    assert.equal(DEFAULT_SMOOTH_EDGE_ANGLE_DEGREES, 4);
+    assert.ok(!strict.smoothEdges.includes(sharedEdgeIndex));
+    assert.ok(permissive.smoothEdges.includes(sharedEdgeIndex));
+    for (const invalid of [-1, 90.1, NaN, Infinity]) {
+      assert.throws(() => tangentFaces(oc, shape, invalid), RangeError);
+    }
+  } finally { shape.delete(); }
+});
+
+test("rejects creases beyond the smooth-edge angular tolerance", async () => {
+  const kernel = new LibcascadeKernel();
+  await kernel.initialize();
+  const { oc } = kernel;
+  const { shape, sharedEdgeIndex } = nearlyTangentShape(oc, 5);
+  try {
+    const result = tangentFaces(oc, shape);
+    assert.deepEqual(result.graph, [[], []]);
+    assert.ok(!result.smoothEdges.includes(sharedEdgeIndex));
+  } finally { shape.delete(); }
+});
+
+test("selects G1 edges on the 346-face multibody sample", async () => {
+  const kernel = new LibcascadeKernel();
+  await kernel.loadStep(await readFile(
+    new URL("../../samples/src/models/multibodyTest.step", import.meta.url),
+  ));
+  const { oc, shape } = kernel;
+  const meshes = kernel.getTessellation();
+  const bodyByFace = new Map(meshes.map(({ faceIndex, bodyIndex }) => [faceIndex, bodyIndex]));
+  const bodyFaceCounts = new Map();
+  for (const bodyIndex of bodyByFace.values()) {
+    bodyFaceCounts.set(bodyIndex, (bodyFaceCounts.get(bodyIndex) ?? 0) + 1);
+  }
+  const targetBody = [...bodyFaceCounts].find(([, count]) => count === 346)?.[0];
+  assert.notEqual(targetBody, undefined);
+  const edgeMap = new oc.NCollection_IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher();
+  const faces = [];
+  const incidents = [];
+  try {
+    oc.TopExp.MapShapes(shape, oc.TopAbs_ShapeEnum.TopAbs_EDGE, edgeMap);
+    const faceExplorer = new oc.TopExp_Explorer(shape, oc.TopAbs_ShapeEnum.TopAbs_FACE);
+    try {
+      while (faceExplorer.More()) {
+        const current = faceExplorer.Current();
+        try { faces.push(oc.TopoDS.Face(current)); } finally { current.delete(); }
+        const faceIndex = faces.length - 1;
+        const edgeExplorer = new oc.TopExp_Explorer(faces[faceIndex], oc.TopAbs_ShapeEnum.TopAbs_EDGE);
+        try {
+          while (edgeExplorer.More()) {
+            const edge = edgeExplorer.Current();
+            try {
+              const edgeIndex = edgeMap.FindIndex(edge) - 1;
+              if (edgeIndex >= 0) (incidents[edgeIndex] ??= []).push(faceIndex);
+            } finally { edge.delete(); }
+            edgeExplorer.Next();
+          }
+        } finally { edgeExplorer.delete(); }
+        faceExplorer.Next();
+      }
+    } finally { faceExplorer.delete(); }
+
+    const expected = [];
+    for (const [edgeIndex, group] of incidents.entries()) {
+      if (!group || !group.some((faceIndex) => bodyByFace.get(faceIndex) === targetBody)) continue;
+      const edgeShape = edgeMap.FindKey(edgeIndex + 1);
+      try {
+        const edge = oc.TopoDS.Edge(edgeShape);
+        try {
+          if (group.some((faceIndex, index) => group.slice(index + 1).some((otherIndex) =>
+            oc.BRep_Tool.Continuity(edge, faces[faceIndex], faces[otherIndex]) !==
+              oc.GeomAbs_Shape.GeomAbs_C0,
+          ))) expected.push(edgeIndex);
+        } finally { edge.delete(); }
+      } finally { edgeShape.delete(); }
+    }
+
+    assert.ok(expected.length >= 20);
+    const actual = new Set(kernel.getSmoothEdges());
+    assert.deepEqual(expected.filter((edgeIndex) => !actual.has(edgeIndex)), []);
+    const strict = new Set(kernel.getSmoothEdges(0));
+    assert.ok([...strict].every((edgeIndex) => actual.has(edgeIndex)));
+    assert.ok(strict.size < actual.size);
+    assert.deepEqual(kernel.getSmoothEdges(), [...actual]);
+    const selectedTargetEdgeCount = [...actual].filter((edgeIndex) =>
+      incidents[edgeIndex]?.some((faceIndex) => bodyByFace.get(faceIndex) === targetBody),
+    ).length;
+    assert.ok(selectedTargetEdgeCount >= 440);
+  } finally {
+    for (const face of faces) face.delete();
+    edgeMap.delete();
+  }
 });
 
 test("curved BRep face and edge chains are transitive and use tessellation indices", async () => {
@@ -207,6 +407,7 @@ test("queries reject missing models and invalid topology indices", async () => {
   assert.throws(() => kernel.getTangentEdges(0), /No STEP geometry/);
   assert.throws(() => kernel.getSmoothEdges(), /No STEP geometry/);
   await kernel.loadStep(await readFile(new URL("./fixtures/sample.step", import.meta.url)));
+  assert.throws(() => kernel.getSmoothEdges(-1), RangeError);
   for (const index of [-1, 6, 0.5, NaN]) assert.throws(() => kernel.getTangentFaces(index), RangeError);
   for (const index of [-1, 12, 0.5, NaN]) assert.throws(() => kernel.getTangentEdges(index), RangeError);
 });
