@@ -94,7 +94,8 @@ test("assigns each face to its containing solid", async () => {
 test("reinitializes after a WebAssembly trap", async () => {
   const kernel = new LibcascadeKernel();
   const data = await readFile(new URL("./fixtures/sample.step", import.meta.url));
-  await kernel.loadStep(data);
+  kernel.oc = undefined;
+  await kernel.initialize();
   kernel.oc.STEPControl_Reader = class {
     ReadFile() {
       throw new WebAssembly.RuntimeError("memory access out of bounds");
@@ -107,4 +108,19 @@ test("reinitializes after a WebAssembly trap", async () => {
 
   await kernel.loadStep(data);
   assert.equal(kernel.getFaceCount(), 6);
+});
+
+test("uses a fresh instance for each model and restores the previous one on failure", async () => {
+  const kernel = new LibcascadeKernel();
+  const data = await readFile(new URL("./fixtures/sample.step", import.meta.url));
+  await kernel.loadStep(data);
+  const first = kernel.oc;
+
+  await kernel.loadStep(data);
+  assert.notEqual(kernel.oc, first);
+  assert.equal(kernel.getFaceCount(), 6);
+
+  await assert.rejects(kernel.loadStep(new Uint8Array([0, 1, 2])));
+  assert.equal(kernel.getFaceCount(), 6);
+  assert.equal(kernel.getTessellation().length, 6);
 });
