@@ -3,7 +3,7 @@ export interface OutlineSegments {
   distances: number[];
 }
 
-// Red and green mark boundaries between a pixel and its right and upper neighbor.
+// Red and green mark boundaries; blue bits distinguish self-occlusion from outer boundaries.
 export function traceOutlineContours(
   pixels: Uint8Array,
   width: number,
@@ -11,8 +11,10 @@ export function traceOutlineContours(
   pixelRatio: number,
   originX = 0,
   originY = 0,
+  minSelfOcclusionLength = 0,
 ): OutlineSegments {
   const edges: Array<[number, number]> = [];
+  const selfOcclusion: boolean[] = [];
   const adjacency = new Map<number, number[]>();
   const stride = width + 1;
   const packed = pixels.byteOffset % 4 === 0
@@ -20,9 +22,10 @@ export function traceOutlineContours(
     : undefined;
   const littleEndian = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
   const boundaryMask = littleEndian ? 0x0000ffff : 0xffff0000;
-  const addEdge = (a: number, b: number) => {
+  const addEdge = (a: number, b: number, isSelfOcclusion: boolean) => {
     const index = edges.length;
     edges.push([a, b]);
+    selfOcclusion.push(isSelfOcclusion);
     for (const vertex of [a, b]) {
       const incident = adjacency.get(vertex) ?? [];
       incident.push(index);
@@ -42,16 +45,40 @@ export function traceOutlineContours(
     const x = i % width;
     const y = Math.floor(i / width);
     if (x + 1 < width && pixels[offset] > 0) {
-      addEdge(y * stride + x + 1, (y + 1) * stride + x + 1);
+      addEdge(y * stride + x + 1, (y + 1) * stride + x + 1, (pixels[offset + 2] & 64) !== 0);
     }
     if (y + 1 < height && pixels[offset + 1] > 0) {
-      addEdge((y + 1) * stride + x, (y + 1) * stride + x + 1);
+      addEdge((y + 1) * stride + x, (y + 1) * stride + x + 1, (pixels[offset + 2] & 128) !== 0);
     }
   }
 
   const positions: number[] = [];
   const distances: number[] = [];
   const visited = new Uint8Array(edges.length);
+  if (minSelfOcclusionLength > 0) {
+    const examined = new Uint8Array(edges.length);
+    for (let i = 0; i < edges.length; i++) {
+      if (examined[i]) continue;
+      const component = [i];
+      examined[i] = 1;
+      let hasOuterBoundary = false;
+      for (let j = 0; j < component.length; j++) {
+        const index = component[j];
+        if (!selfOcclusion[index]) hasOuterBoundary = true;
+        for (const vertex of edges[index]) {
+          for (const neighbor of adjacency.get(vertex)!) {
+            if (!examined[neighbor]) {
+              examined[neighbor] = 1;
+              component.push(neighbor);
+            }
+          }
+        }
+      }
+      if (!hasOuterBoundary && component.length / pixelRatio < minSelfOcclusionLength) {
+        for (const index of component) visited[index] = 1;
+      }
+    }
+  }
   const walk = (start: number, first: number) => {
     let vertex = start;
     let edgeIndex = first;

@@ -2060,6 +2060,32 @@ test("traces connected open and closed boundaries with continuous line distances
   assert.deepEqual(traceOutlineContours(new Uint8Array(16), 2, 2, 1), { positions: [], distances: [] });
 });
 
+test("filters short self-occlusion components without removing outer contours", () => {
+  const width = 16, height = 12;
+  const pixels = new Uint8Array(width * height * 4);
+  const mark = (x, y, channel, selfOcclusion = true) => {
+    const offset = (y * width + x) * 4;
+    pixels[offset + channel] = 255;
+    if (selfOcclusion) pixels[offset + 2] |= channel === 0 ? 64 : 128;
+  };
+  mark(0, 0, 0);
+  mark(0, 1, 0);
+  for (let y = 0; y < 6; y++) mark(3, y, 0);
+  mark(6, 0, 0, false);
+  mark(6, 1, 0);
+  mark(9, 0, 0);
+  mark(9, 1, 0);
+  mark(9, 2, 0);
+  mark(9, 2, 1);
+  mark(10, 2, 1);
+  mark(11, 2, 1);
+  const contours = traceOutlineContours(pixels, width, height, 2, 0, 0, 3);
+  assert.equal(contours.positions.length / 6, 14);
+  assert.equal(contours.positions.filter((_, index) => index % 3 === 0).includes(0.5), false);
+  assert.deepEqual(contours.distances.slice(0, 12), [0, 0.5, 0.5, 1, 1, 1.5, 1.5, 2, 2, 2.5, 2.5, 3]);
+  assert.equal(traceOutlineContours(pixels, width, height, 1, 0, 0, 3).positions.length / 6, 14);
+});
+
 test("bounds readback to projected body and conservatively handles near-plane crossings", () => {
   const group = createGeometryGroup([
     { faceIndex: 0, bodyIndex: 1, positions: new Float32Array([-0.5, -0.5, 0, 0.5, -0.5, 0, 0, 0.5, 0]), indices: new Uint32Array([0, 1, 2]) },
