@@ -5,7 +5,7 @@ import type {
 type Vec = [number, number, number];
 type Incident = { index: number; edge: TopoDS_Edge };
 const angularTolerance = 1e-5;
-const maximumAngularTolerance = Math.PI / 360;
+const maximumAngularTolerance = Math.PI / 60;
 
 function angularDifference(a: Vec, b: Vec): number {
   const al = Math.hypot(...a);
@@ -67,9 +67,7 @@ function facePairTangent(
     const tolerance = Math.max(oc.BRep_Tool.Tolerance(a.edge),
       oc.BRep_Tool.Tolerance(faces[a.index]), oc.BRep_Tool.Tolerance(faces[b.index]), 1e-7);
     const matches = (reversed: boolean): boolean => {
-      let edgeLength = 0;
       let maximumNormalDifference = 0;
-      let previousPoint: Vec | undefined;
       for (let i = 0; i <= 20; i++) {
         const fraction = 0.01 + 0.98 * i / 20;
         const parameter1 = first + (last - first) * fraction;
@@ -83,21 +81,13 @@ function facePairTangent(
             const p1 = surfaceSample(oc, s1!, uv1.X(), uv1.Y());
             const p2 = surfaceSample(oc, s2!, uv2.X(), uv2.Y());
             if (Math.hypot(...p1.point.map((v, n) => v - p2.point[n])) > 2 * tolerance) return false;
-            if (previousPoint) {
-              edgeLength += Math.hypot(...p1.point.map((v, n) => v - previousPoint![n]));
-            }
-            previousPoint = p1.point;
             maximumNormalDifference = Math.max(
               maximumNormalDifference, angularDifference(p1.normal, p2.normal),
             );
           } finally { uv2.delete(); }
         } finally { uv1.delete(); }
       }
-      const allowedDifference = Math.min(
-        maximumAngularTolerance,
-        Math.max(angularTolerance, 2 * tolerance / Math.max(edgeLength, tolerance)),
-      );
-      return maximumNormalDifference <= allowedDifference;
+      return maximumNormalDifference <= maximumAngularTolerance;
     };
     return matches(false) || matches(true);
   } catch {

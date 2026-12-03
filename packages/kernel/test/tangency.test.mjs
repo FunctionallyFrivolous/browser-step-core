@@ -47,11 +47,12 @@ async function curvedFixture(kernel) {
   }
 }
 
-function nearlyTangentShape(oc) {
+function nearlyTangentShape(oc, angleDegrees = 0.1) {
   const firstAxis = new oc.gp_Ax3();
   const origin = new oc.gp_Pnt();
   const xDirection = new oc.gp_Dir(1, 0, 0);
-  const normal = new oc.gp_Dir(0, -Math.sin(Math.PI / 1800), Math.cos(Math.PI / 1800));
+  const angle = angleDegrees * Math.PI / 180;
+  const normal = new oc.gp_Dir(0, -Math.sin(angle), Math.cos(angle));
   const secondAxis = new oc.gp_Ax3(origin, normal, xDirection);
   const firstPlane = new oc.gp_Pln(firstAxis);
   const secondPlane = new oc.gp_Pln(secondAxis);
@@ -257,6 +258,18 @@ test("accepts near-tangent faces within the BRep tolerance", async () => {
   } finally { shape.delete(); }
 });
 
+test("rejects creases beyond the smooth-edge angular tolerance", async () => {
+  const kernel = new LibcascadeKernel();
+  await kernel.initialize();
+  const { oc } = kernel;
+  const { shape, sharedEdgeIndex } = nearlyTangentShape(oc, 5);
+  try {
+    const result = tangentFaces(oc, shape);
+    assert.deepEqual(result.graph, [[], []]);
+    assert.ok(!result.smoothEdges.includes(sharedEdgeIndex));
+  } finally { shape.delete(); }
+});
+
 test("selects G1 edges on the 346-face multibody sample", async () => {
   const kernel = new LibcascadeKernel();
   await kernel.loadStep(await readFile(
@@ -315,6 +328,10 @@ test("selects G1 edges on the 346-face multibody sample", async () => {
     assert.ok(expected.length >= 20);
     const actual = new Set(kernel.getSmoothEdges());
     assert.deepEqual(expected.filter((edgeIndex) => !actual.has(edgeIndex)), []);
+    const selectedTargetEdgeCount = [...actual].filter((edgeIndex) =>
+      incidents[edgeIndex]?.some((faceIndex) => bodyByFace.get(faceIndex) === targetBody),
+    ).length;
+    assert.ok(selectedTargetEdgeCount >= 440);
   } finally {
     for (const face of faces) face.delete();
     edgeMap.delete();
