@@ -1,8 +1,11 @@
 import {
+  DEFAULT_SMOOTH_EDGE_ANGLE_DEGREES,
   LibcascadeKernel,
   type CadKernel,
   type TriangleMesh,
 } from "@browser-step/kernel";
+
+export { DEFAULT_SMOOTH_EDGE_ANGLE_DEGREES } from "@browser-step/kernel";
 
 export interface Command {
   execute(): void | Promise<void>;
@@ -309,8 +312,10 @@ export class ModelSession {
     return this.kernel.getTangentEdges?.(edgeIndex) ?? [edgeIndex];
   }
 
-  getSmoothEdges(): number[] {
-    return this.kernel.getSmoothEdges?.() ?? [];
+  getSmoothEdges(
+    maximumAngularDifferenceDegrees = DEFAULT_SMOOTH_EDGE_ANGLE_DEGREES,
+  ): number[] {
+    return this.kernel.getSmoothEdges?.(maximumAngularDifferenceDegrees) ?? [];
   }
 
   get revisionId(): number {

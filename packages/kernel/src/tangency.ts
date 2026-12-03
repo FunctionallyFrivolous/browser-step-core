@@ -5,7 +5,7 @@ import type {
 type Vec = [number, number, number];
 type Incident = { index: number; edge: TopoDS_Edge };
 const angularTolerance = 1e-5;
-const maximumAngularTolerance = Math.PI / 60;
+export const DEFAULT_SMOOTH_EDGE_ANGLE_DEGREES = 3;
 
 function angularDifference(a: Vec, b: Vec): number {
   const al = Math.hypot(...a);
@@ -47,6 +47,7 @@ function connect(graph: number[][], a: number, b: number): void {
 
 function facePairTangent(
   oc: OpenCascadeInstance, a: Incident, b: Incident, faces: TopoDS_Face[],
+  maximumAngularDifference: number,
 ): boolean {
   if (oc.BRep_Tool.Degenerated(a.edge)) return false;
   let c1: InstanceType<OpenCascadeInstance["BRepAdaptor_Curve2d"]> | undefined;
@@ -87,7 +88,7 @@ function facePairTangent(
           } finally { uv2.delete(); }
         } finally { uv1.delete(); }
       }
-      return maximumNormalDifference <= maximumAngularTolerance;
+      return maximumNormalDifference <= maximumAngularDifference;
     };
     return matches(false) || matches(true);
   } catch {
@@ -117,7 +118,13 @@ function surfaceSample(
 
 export function tangentFaces(
   oc: OpenCascadeInstance, shape: TopoDS_Shape,
+  maximumAngularDifferenceDegrees = DEFAULT_SMOOTH_EDGE_ANGLE_DEGREES,
 ): { graph: number[][]; smoothEdges: number[] } {
+  if (!Number.isFinite(maximumAngularDifferenceDegrees) ||
+      maximumAngularDifferenceDegrees < 0 || maximumAngularDifferenceDegrees > 90) {
+    throw new RangeError("Smooth-edge angle must be between 0 and 90 degrees.");
+  }
+  const maximumAngularDifference = maximumAngularDifferenceDegrees * Math.PI / 180;
   const map = new oc.NCollection_IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher();
   try {
     oc.TopExp.MapShapes(shape, oc.TopAbs_ShapeEnum.TopAbs_EDGE, map);
@@ -130,7 +137,7 @@ export function tangentFaces(
         finally { edge.delete(); }
       } finally { key.delete(); }
     }
-    if (!needsNormalization) return buildFaceGraph(oc, shape);
+    if (!needsNormalization) return buildFaceGraph(oc, shape, maximumAngularDifference);
 
     // Copy the entire topology so pcurve surface references remain paired with
     // their copied faces; normalization must never alter the authoritative BRep.
@@ -142,12 +149,12 @@ export function tangentFaces(
           oc.BRepLib.SameParameter(copy, 1e-7, false);
           verifyFaceOrder(oc, shape, copy, copier);
           verifyEdgeOrder(oc, shape, copy, copier);
-          return buildFaceGraph(oc, copy);
+          return buildFaceGraph(oc, copy, maximumAngularDifference);
         } finally { copy.delete(); }
       } finally { copier.delete(); }
     } catch {
       // Unsupported or failed repairs are excluded by buildFaceGraph.
-      return buildFaceGraph(oc, shape);
+      return buildFaceGraph(oc, shape, maximumAngularDifference);
     }
   } finally { map.delete(); }
 }
@@ -196,7 +203,7 @@ function verifyFaceOrder(
 }
 
 function buildFaceGraph(
-  oc: OpenCascadeInstance, shape: TopoDS_Shape,
+  oc: OpenCascadeInstance, shape: TopoDS_Shape, maximumAngularDifference: number,
 ): { graph: number[][]; smoothEdges: number[] } {
   const edgeMap = new oc.NCollection_IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher();
   const faces: TopoDS_Face[] = [];
@@ -232,7 +239,8 @@ function buildFaceGraph(
       let isSmooth = false;
       for (let i = 0; i < group.length; i++) {
         for (let j = i + 1; j < group.length; j++) {
-          if (group[i].index !== group[j].index && facePairTangent(oc, group[i], group[j], faces)) {
+          if (group[i].index !== group[j].index &&
+              facePairTangent(oc, group[i], group[j], faces, maximumAngularDifference)) {
             connect(graph, group[i].index, group[j].index);
             isSmooth = true;
           }

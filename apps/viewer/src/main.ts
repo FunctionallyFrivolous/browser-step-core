@@ -1,4 +1,5 @@
 import {
+  DEFAULT_SMOOTH_EDGE_ANGLE_DEGREES,
   CommandManager,
   ModelSession,
   SelectionModel,
@@ -160,6 +161,21 @@ edgeDashValue.value = "Solid";
 edgeDashValue.textContent = edgeDashValue.value;
 edgeDashControl.append("Edge Dash", edgeDashSlider, edgeDashValue);
 
+const smoothEdgeAngleControl = document.createElement("label");
+smoothEdgeAngleControl.className = "smooth-edge-angle-control";
+const smoothEdgeAngleSlider = document.createElement("input");
+smoothEdgeAngleSlider.type = "range";
+smoothEdgeAngleSlider.min = "0";
+smoothEdgeAngleSlider.max = "10";
+smoothEdgeAngleSlider.step = "0.1";
+smoothEdgeAngleSlider.value = String(DEFAULT_SMOOTH_EDGE_ANGLE_DEGREES);
+smoothEdgeAngleSlider.disabled = true;
+smoothEdgeAngleSlider.setAttribute("aria-label", "Smooth edge angle");
+const smoothEdgeAngleValue = document.createElement("output");
+smoothEdgeAngleValue.value = `${DEFAULT_SMOOTH_EDGE_ANGLE_DEGREES}°`;
+smoothEdgeAngleValue.textContent = smoothEdgeAngleValue.value;
+smoothEdgeAngleControl.append("Smooth edge angle", smoothEdgeAngleSlider, smoothEdgeAngleValue);
+
 const selectSmoothEdgesButton = document.createElement("button");
 selectSmoothEdgesButton.type = "button";
 selectSmoothEdgesButton.textContent = "Select Smooth Edges";
@@ -218,6 +234,7 @@ controls.append(
   opacityControl,
   edgeThicknessControl,
   edgeDashControl,
+  smoothEdgeAngleControl,
   projectionSelect,
   orbitModeControl,
   lightingControl,
@@ -237,6 +254,7 @@ const style = new StyleStateModel();
 const view = new ViewStateModel();
 let hasInitialSavedView = false;
 let selectionScope: SelectionScope = "object";
+let smoothEdgeSelectionActive = false;
 const selectedEdgeIndices = new Set<number>();
 let globalEdgeDashSize = 0;
 let bodyFaces = new Map<number, number[]>();
@@ -260,6 +278,7 @@ const renderer = createStepRenderer(viewport, (faceIndex, bodyIndex, edgeIndex) 
       return;
     } else {
       const edges = tangentToggle.checked ? session.getTangentEdges(edgeIndex) : [edgeIndex];
+      smoothEdgeSelectionActive = false;
       const shouldDeselect = edges.every((index) => selectedEdgeIndices.has(index));
       for (const index of edges) {
         if (shouldDeselect) selectedEdgeIndices.delete(index);
@@ -360,6 +379,7 @@ function updateSelectionStatus(): void {
 }
 
 function clearSelection(): void {
+  smoothEdgeSelectionActive = false;
   selectedEdgeIndices.clear();
   renderer.setSelectedEdges([]);
   selection.clear();
@@ -458,6 +478,7 @@ hideBodiesButton.addEventListener("click", () => {
 selectionScopeControl.addEventListener("change", (event) => {
   const input = event.target;
   if (!(input instanceof HTMLInputElement) || input.name !== "selection-scope" || !input.checked) return;
+  smoothEdgeSelectionActive = false;
   const previousScope = selectionScope;
   selectionScope = input.value === "object"
     ? "object"
@@ -534,15 +555,24 @@ edgeDashSlider.addEventListener("input", () => {
   if (faces.length === 0 && edges.length === 0) globalEdgeDashSize = size;
   updateEdgeDashControl();
 });
-selectSmoothEdgesButton.addEventListener("click", () => {
+smoothEdgeAngleSlider.addEventListener("input", () => {
+  smoothEdgeAngleValue.value = `${Number(smoothEdgeAngleSlider.value).toFixed(1)}°`;
+  smoothEdgeAngleValue.textContent = smoothEdgeAngleValue.value;
+});
+smoothEdgeAngleSlider.addEventListener("change", () => {
+  if (smoothEdgeSelectionActive) selectVisibleSmoothEdges();
+});
+
+function selectVisibleSmoothEdges(): void {
   const visibleFaceIndices = [...bodyFaces]
     .filter(([bodyIndex]) => !hiddenBodies.has(bodyIndex))
     .flatMap(([, faceIndices]) => faceIndices);
   const visibleEdgeIndices = new Set(renderer.getEdgeIndicesForFaces(visibleFaceIndices));
-  const smoothEdges = session.getSmoothEdges()
+  const smoothEdges = session.getSmoothEdges(Number(smoothEdgeAngleSlider.value))
     .filter((edgeIndex) => visibleEdgeIndices.has(edgeIndex));
   setSnapViewMode(false);
   clearSelection();
+  smoothEdgeSelectionActive = true;
   selectionScope = "edge";
   const edgeScopeInput = selectionScopeControl.querySelector<HTMLInputElement>('input[value="edge"]')!;
   edgeScopeInput.checked = true;
@@ -552,6 +582,10 @@ selectSmoothEdgesButton.addEventListener("click", () => {
   renderer.setSelectedEdges([...selectedEdgeIndices]);
   if (smoothEdges.length > 0) updateSelectedEdgeControls(smoothEdges[0]);
   updateSelectionStatus();
+}
+
+selectSmoothEdgesButton.addEventListener("click", () => {
+  selectVisibleSmoothEdges();
 });
 
 fileInput.addEventListener("change", async () => {
@@ -596,6 +630,7 @@ async function loadModel(name: string, readData: () => Promise<ArrayBuffer>): Pr
     renderer.renderMeshes(meshes, style.state);
     updateOutlineControl();
     selectSmoothEdgesButton.disabled = false;
+    smoothEdgeAngleSlider.disabled = false;
     updateEdgeDashControl();
     fitButton.disabled = false;
     snapViewButton.disabled = false;

@@ -258,6 +258,22 @@ test("accepts near-tangent faces within the BRep tolerance", async () => {
   } finally { shape.delete(); }
 });
 
+test("uses the supplied angle threshold for geometric smoothness", async () => {
+  const kernel = new LibcascadeKernel();
+  await kernel.initialize();
+  const { oc } = kernel;
+  const { shape, sharedEdgeIndex } = nearlyTangentShape(oc, 0.1);
+  try {
+    const strict = tangentFaces(oc, shape, 0.05);
+    const permissive = tangentFaces(oc, shape, 0.2);
+    assert.ok(!strict.smoothEdges.includes(sharedEdgeIndex));
+    assert.ok(permissive.smoothEdges.includes(sharedEdgeIndex));
+    for (const invalid of [-1, 90.1, NaN, Infinity]) {
+      assert.throws(() => tangentFaces(oc, shape, invalid), RangeError);
+    }
+  } finally { shape.delete(); }
+});
+
 test("rejects creases beyond the smooth-edge angular tolerance", async () => {
   const kernel = new LibcascadeKernel();
   await kernel.initialize();
@@ -328,6 +344,10 @@ test("selects G1 edges on the 346-face multibody sample", async () => {
     assert.ok(expected.length >= 20);
     const actual = new Set(kernel.getSmoothEdges());
     assert.deepEqual(expected.filter((edgeIndex) => !actual.has(edgeIndex)), []);
+    const strict = new Set(kernel.getSmoothEdges(0));
+    assert.ok([...strict].every((edgeIndex) => actual.has(edgeIndex)));
+    assert.ok(strict.size < actual.size);
+    assert.deepEqual(kernel.getSmoothEdges(), [...actual]);
     const selectedTargetEdgeCount = [...actual].filter((edgeIndex) =>
       incidents[edgeIndex]?.some((faceIndex) => bodyByFace.get(faceIndex) === targetBody),
     ).length;
@@ -385,6 +405,7 @@ test("queries reject missing models and invalid topology indices", async () => {
   assert.throws(() => kernel.getTangentFaces(0), /No STEP geometry/);
   assert.throws(() => kernel.getTangentEdges(0), /No STEP geometry/);
   assert.throws(() => kernel.getSmoothEdges(), /No STEP geometry/);
+  assert.throws(() => kernel.getSmoothEdges(-1), RangeError);
   await kernel.loadStep(await readFile(new URL("./fixtures/sample.step", import.meta.url)));
   for (const index of [-1, 6, 0.5, NaN]) assert.throws(() => kernel.getTangentFaces(index), RangeError);
   for (const index of [-1, 12, 0.5, NaN]) assert.throws(() => kernel.getTangentEdges(index), RangeError);
