@@ -257,6 +257,70 @@ test("accepts near-tangent faces within the BRep tolerance", async () => {
   } finally { shape.delete(); }
 });
 
+test("selects G1 edges on the 346-face multibody sample", async () => {
+  const kernel = new LibcascadeKernel();
+  await kernel.loadStep(await readFile(
+    new URL("../../samples/src/models/multibodyTest.step", import.meta.url),
+  ));
+  const { oc, shape } = kernel;
+  const meshes = kernel.getTessellation();
+  const bodyByFace = new Map(meshes.map(({ faceIndex, bodyIndex }) => [faceIndex, bodyIndex]));
+  const bodyFaceCounts = new Map();
+  for (const bodyIndex of bodyByFace.values()) {
+    bodyFaceCounts.set(bodyIndex, (bodyFaceCounts.get(bodyIndex) ?? 0) + 1);
+  }
+  const targetBody = [...bodyFaceCounts].find(([, count]) => count === 346)?.[0];
+  assert.notEqual(targetBody, undefined);
+  const edgeMap = new oc.NCollection_IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher();
+  const faces = [];
+  const incidents = [];
+  try {
+    oc.TopExp.MapShapes(shape, oc.TopAbs_ShapeEnum.TopAbs_EDGE, edgeMap);
+    const faceExplorer = new oc.TopExp_Explorer(shape, oc.TopAbs_ShapeEnum.TopAbs_FACE);
+    try {
+      while (faceExplorer.More()) {
+        const current = faceExplorer.Current();
+        try { faces.push(oc.TopoDS.Face(current)); } finally { current.delete(); }
+        const faceIndex = faces.length - 1;
+        const edgeExplorer = new oc.TopExp_Explorer(faces[faceIndex], oc.TopAbs_ShapeEnum.TopAbs_EDGE);
+        try {
+          while (edgeExplorer.More()) {
+            const edge = edgeExplorer.Current();
+            try {
+              const edgeIndex = edgeMap.FindIndex(edge) - 1;
+              if (edgeIndex >= 0) (incidents[edgeIndex] ??= []).push(faceIndex);
+            } finally { edge.delete(); }
+            edgeExplorer.Next();
+          }
+        } finally { edgeExplorer.delete(); }
+        faceExplorer.Next();
+      }
+    } finally { faceExplorer.delete(); }
+
+    const expected = [];
+    for (const [edgeIndex, group] of incidents.entries()) {
+      if (!group || !group.some((faceIndex) => bodyByFace.get(faceIndex) === targetBody)) continue;
+      const edgeShape = edgeMap.FindKey(edgeIndex + 1);
+      try {
+        const edge = oc.TopoDS.Edge(edgeShape);
+        try {
+          if (group.some((faceIndex, index) => group.slice(index + 1).some((otherIndex) =>
+            oc.BRep_Tool.Continuity(edge, faces[faceIndex], faces[otherIndex]) !==
+              oc.GeomAbs_Shape.GeomAbs_C0,
+          ))) expected.push(edgeIndex);
+        } finally { edge.delete(); }
+      } finally { edgeShape.delete(); }
+    }
+
+    assert.ok(expected.length >= 20);
+    const actual = new Set(kernel.getSmoothEdges());
+    assert.deepEqual(expected.filter((edgeIndex) => !actual.has(edgeIndex)), []);
+  } finally {
+    for (const face of faces) face.delete();
+    edgeMap.delete();
+  }
+});
+
 test("curved BRep face and edge chains are transitive and use tessellation indices", async () => {
   const kernel = new LibcascadeKernel();
   const data = await curvedFixture(kernel);

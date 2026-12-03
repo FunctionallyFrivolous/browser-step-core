@@ -54,6 +54,8 @@ function facePairTangent(
   let s1: InstanceType<OpenCascadeInstance["BRepAdaptor_Surface"]> | undefined;
   let s2: InstanceType<OpenCascadeInstance["BRepAdaptor_Surface"]> | undefined;
   try {
+    if (oc.BRep_Tool.Continuity(a.edge, faces[a.index], faces[b.index]) !==
+        oc.GeomAbs_Shape.GeomAbs_C0) return true;
     c1 = new oc.BRepAdaptor_Curve2d(a.edge, faces[a.index]);
     c2 = new oc.BRepAdaptor_Curve2d(b.edge, faces[b.index]);
     s1 = new oc.BRepAdaptor_Surface(faces[a.index]);
