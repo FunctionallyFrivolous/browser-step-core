@@ -112,10 +112,28 @@ export class LibcascadeKernel implements CadKernel {
         shape.delete();
         throw error;
       }
+    } catch (error) {
+      if (error instanceof WebAssembly.RuntimeError) this.resetInstance();
+      throw error;
     } finally {
-      reader.delete();
-      oc.FS.unlink(filePath);
+      try {
+        reader.delete();
+        oc.FS.unlink(filePath);
+      } catch {
+        // The instance may be unusable after a WebAssembly trap.
+      }
     }
+  }
+
+  /** Drops a trapped WebAssembly instance so the next load starts clean. */
+  private resetInstance(): void {
+    this.shape = undefined;
+    this.bodyCount = 0;
+    this.faceCount = 0;
+    this.faceTangency = undefined;
+    this.edgeTangency = undefined;
+    this.oc = undefined;
+    this.initialization = undefined;
   }
 
   getBodyCount(): number {
@@ -158,6 +176,15 @@ export class LibcascadeKernel implements CadKernel {
   }
 
   getTessellation(): TriangleMesh[] {
+    try {
+      return this.tessellate();
+    } catch (error) {
+      if (error instanceof WebAssembly.RuntimeError) this.resetInstance();
+      throw error;
+    }
+  }
+
+  private tessellate(): TriangleMesh[] {
     if (!this.oc || !this.shape) {
       throw new Error("No STEP geometry has been loaded.");
     }

@@ -90,3 +90,21 @@ test("assigns each face to its containing solid", async () => {
   assert.ok(edgeFaces.size > 0);
   assert.ok([...edgeFaces.values()].every((faces) => faces.length === 2));
 });
+
+test("reinitializes after a WebAssembly trap", async () => {
+  const kernel = new LibcascadeKernel();
+  const data = await readFile(new URL("./fixtures/sample.step", import.meta.url));
+  await kernel.loadStep(data);
+  kernel.oc.STEPControl_Reader = class {
+    ReadFile() {
+      throw new WebAssembly.RuntimeError("memory access out of bounds");
+    }
+    delete() {}
+  };
+
+  await assert.rejects(kernel.loadStep(data), WebAssembly.RuntimeError);
+  assert.equal(kernel.getFaceCount(), 0);
+
+  await kernel.loadStep(data);
+  assert.equal(kernel.getFaceCount(), 6);
+});
