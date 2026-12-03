@@ -5,14 +5,20 @@ import type {
 type Vec = [number, number, number];
 type Incident = { index: number; edge: TopoDS_Edge };
 const angularTolerance = 1e-5;
+const maximumAngularTolerance = Math.PI / 360;
 
-function parallel(a: Vec, b: Vec): boolean {
+function angularDifference(a: Vec, b: Vec): number {
   const al = Math.hypot(...a);
   const bl = Math.hypot(...b);
-  if (!Number.isFinite(al) || !Number.isFinite(bl) || al < 1e-14 || bl < 1e-14) return false;
+  if (!Number.isFinite(al) || !Number.isFinite(bl) || al < 1e-14 || bl < 1e-14) return Infinity;
   const [x, y, z] = a.map((v) => v / al);
   const [u, v, w] = b.map((n) => n / bl);
-  return Math.hypot(y * w - z * v, z * u - x * w, x * v - y * u) <= angularTolerance;
+  const cross = Math.hypot(y * w - z * v, z * u - x * w, x * v - y * u);
+  return Math.atan2(cross, Math.abs(x * u + y * v + z * w));
+}
+
+function parallel(a: Vec, b: Vec): boolean {
+  return angularDifference(a, b) <= angularTolerance;
 }
 
 export function component(start: number, graph: number[][]): number[] {
@@ -59,6 +65,9 @@ function facePairTangent(
     const tolerance = Math.max(oc.BRep_Tool.Tolerance(a.edge),
       oc.BRep_Tool.Tolerance(faces[a.index]), oc.BRep_Tool.Tolerance(faces[b.index]), 1e-7);
     const matches = (reversed: boolean): boolean => {
+      let edgeLength = 0;
+      let maximumNormalDifference = 0;
+      let previousPoint: Vec | undefined;
       for (let i = 0; i <= 20; i++) {
         const fraction = 0.01 + 0.98 * i / 20;
         const parameter1 = first + (last - first) * fraction;
@@ -71,12 +80,22 @@ function facePairTangent(
           try {
             const p1 = surfaceSample(oc, s1!, uv1.X(), uv1.Y());
             const p2 = surfaceSample(oc, s2!, uv2.X(), uv2.Y());
-            if (Math.hypot(...p1.point.map((v, n) => v - p2.point[n])) > 2 * tolerance ||
-                !parallel(p1.normal, p2.normal)) return false;
+            if (Math.hypot(...p1.point.map((v, n) => v - p2.point[n])) > 2 * tolerance) return false;
+            if (previousPoint) {
+              edgeLength += Math.hypot(...p1.point.map((v, n) => v - previousPoint![n]));
+            }
+            previousPoint = p1.point;
+            maximumNormalDifference = Math.max(
+              maximumNormalDifference, angularDifference(p1.normal, p2.normal),
+            );
           } finally { uv2.delete(); }
         } finally { uv1.delete(); }
       }
-      return true;
+      const allowedDifference = Math.min(
+        maximumAngularTolerance,
+        Math.max(angularTolerance, 2 * tolerance / Math.max(edgeLength, tolerance)),
+      );
+      return maximumNormalDifference <= allowedDifference;
     };
     return matches(false) || matches(true);
   } catch {
