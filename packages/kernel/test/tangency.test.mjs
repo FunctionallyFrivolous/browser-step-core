@@ -81,7 +81,7 @@ function hasOppositeCurveDirections(kernel, indices) {
   }
 }
 
-function reparameterizeSharedEdge(kernel) {
+function reparameterizeSharedEdge(kernel, sameParameter = false) {
   const { oc, shape } = kernel;
   const faces = [];
   const explorer = new oc.TopExp_Explorer(shape, oc.TopAbs_ShapeEnum.TopAbs_FACE);
@@ -116,9 +116,9 @@ function reparameterizeSharedEdge(kernel) {
                 builder.UpdateEdge(edge, pcurve, faces[1], 1e-7);
                 builder.Range(edge, faces[1], 0, 6);
                 builder.SameRange(edge, false);
-                builder.SameParameter(edge, false);
+                builder.SameParameter(edge, sameParameter);
               } finally { pcurve.delete(); }
-              assert.equal(oc.BRep_Tool.SameParameter(edge), false);
+              assert.equal(oc.BRep_Tool.SameParameter(edge), sameParameter);
               return { edge: oc.TopoDS.Edge(edge), face: oc.TopoDS.Face(faces[1]) };
             } finally {
               builder.delete(); mults.delete(); knots.delete(); poles.delete();
@@ -156,6 +156,19 @@ test("normalizes differently parameterized pcurves without modifying the loaded 
     assert.ok(kernel.getSmoothEdges().includes(sharedEdge));
     assert.equal(oc.BRep_Tool.SameParameter(edge), false);
     assert.deepEqual(snapshot(), before);
+  } finally { face.delete(); edge.delete(); }
+});
+
+test("matches smooth faces with different p-curve parameter ranges", async () => {
+  const kernel = new LibcascadeKernel();
+  await kernel.loadStep(await curvedFixture(kernel));
+  const { edge, face } = reparameterizeSharedEdge(kernel, true);
+  try {
+    const meshes = kernel.getTessellation();
+    const secondFaceEdges = new Set(meshes[1].edges.map((item) => item.edgeIndex));
+    const sharedEdge = meshes[0].edges.find((item) => secondFaceEdges.has(item.edgeIndex)).edgeIndex;
+    assert.deepEqual(kernel.getTangentFaces(0), [0, 1, 2]);
+    assert.ok(kernel.getSmoothEdges().includes(sharedEdge));
   } finally { face.delete(); edge.delete(); }
 });
 

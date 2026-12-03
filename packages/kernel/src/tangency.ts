@@ -48,33 +48,37 @@ function facePairTangent(
   let s1: InstanceType<OpenCascadeInstance["BRepAdaptor_Surface"]> | undefined;
   let s2: InstanceType<OpenCascadeInstance["BRepAdaptor_Surface"]> | undefined;
   try {
-    if (!oc.BRep_Tool.SameParameter(a.edge)) return false;
     c1 = new oc.BRepAdaptor_Curve2d(a.edge, faces[a.index]);
     c2 = new oc.BRepAdaptor_Curve2d(b.edge, faces[b.index]);
     s1 = new oc.BRepAdaptor_Surface(faces[a.index]);
     s2 = new oc.BRepAdaptor_Surface(faces[b.index]);
     const first = c1.FirstParameter(), last = c1.LastParameter();
     const first2 = c2.FirstParameter(), last2 = c2.LastParameter();
-    const scale = Math.max(1, Math.abs(first), Math.abs(last));
     if (![first, last, first2, last2].every(Number.isFinite) || last <= first ||
-        Math.abs(first - first2) > 1e-9 * scale || Math.abs(last - last2) > 1e-9 * scale) return false;
+        last2 <= first2) return false;
     const tolerance = Math.max(oc.BRep_Tool.Tolerance(a.edge),
       oc.BRep_Tool.Tolerance(faces[a.index]), oc.BRep_Tool.Tolerance(faces[b.index]), 1e-7);
-    for (let i = 0; i <= 20; i++) {
-      const fraction = 0.01 + 0.98 * i / 20;
-      const parameter = first + (last - first) * fraction;
-      const uv1 = c1.Value(parameter);
-      try {
-        const uv2 = c2.Value(parameter);
+    const matches = (reversed: boolean): boolean => {
+      for (let i = 0; i <= 20; i++) {
+        const fraction = 0.01 + 0.98 * i / 20;
+        const parameter1 = first + (last - first) * fraction;
+        const parameter2 = reversed
+          ? last2 - (last2 - first2) * fraction
+          : first2 + (last2 - first2) * fraction;
+        const uv1 = c1!.Value(parameter1);
         try {
-          const p1 = surfaceSample(oc, s1, uv1.X(), uv1.Y());
-          const p2 = surfaceSample(oc, s2, uv2.X(), uv2.Y());
-          if (Math.hypot(...p1.point.map((v, n) => v - p2.point[n])) > 2 * tolerance ||
-              !parallel(p1.normal, p2.normal)) return false;
-        } finally { uv2.delete(); }
-      } finally { uv1.delete(); }
-    }
-    return true;
+          const uv2 = c2!.Value(parameter2);
+          try {
+            const p1 = surfaceSample(oc, s1!, uv1.X(), uv1.Y());
+            const p2 = surfaceSample(oc, s2!, uv2.X(), uv2.Y());
+            if (Math.hypot(...p1.point.map((v, n) => v - p2.point[n])) > 2 * tolerance ||
+                !parallel(p1.normal, p2.normal)) return false;
+          } finally { uv2.delete(); }
+        } finally { uv1.delete(); }
+      }
+      return true;
+    };
+    return matches(false) || matches(true);
   } catch {
     // Missing pcurves or singular/undefined derivatives cannot establish tangency.
     return false;
