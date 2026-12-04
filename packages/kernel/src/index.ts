@@ -42,6 +42,7 @@ export class LibcascadeKernel implements CadKernel {
   private initialization?: Promise<void>;
   private oc?: import("libcascade/single/init").OpenCascadeInstance;
   private shape?: import("libcascade/single/init").TopoDS_Shape;
+  private stepBytes?: Uint8Array;
   private bodyCount = 0;
   private faceCount = 0;
   private faceTangency?: {
@@ -73,11 +74,33 @@ export class LibcascadeKernel implements CadKernel {
   }
 
   async loadStep(data: ArrayBuffer | Uint8Array): Promise<void> {
+    const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+    const previous = this.shape ? this.stepBytes : undefined;
+
+    // WebAssembly memory never shrinks and OpenCascade exhausts it quickly on
+    // mobile browsers, so every model after the first gets a fresh instance.
+    if (previous) this.resetInstance();
+
+    try {
+      await this.readStep(bytes);
+    } catch (error) {
+      if (previous) {
+        this.resetInstance();
+        try {
+          await this.readStep(previous);
+        } catch {
+          // Keep reporting the original failure.
+        }
+      }
+      throw error;
+    }
+  }
+
+  private async readStep(bytes: Uint8Array): Promise<void> {
     await this.initialize();
 
     const oc = this.oc!;
     const filePath = "/model.step";
-    const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
     const reader = new oc.STEPControl_Reader();
 
     try {
@@ -101,9 +124,13 @@ export class LibcascadeKernel implements CadKernel {
       try {
         const bodyCount = this.countSubshapes(shape, oc.TopAbs_ShapeEnum.TopAbs_SOLID);
         const faceCount = this.countSubshapes(shape, oc.TopAbs_ShapeEnum.TopAbs_FACE);
+        if (faceCount === 0) {
+          throw new Error("The STEP file does not contain any faces (the device may be out of memory).");
+        }
 
         this.shape?.delete();
         this.shape = shape;
+        this.stepBytes = bytes;
         this.bodyCount = bodyCount;
         this.faceCount = faceCount;
         this.faceTangency = undefined;
@@ -112,10 +139,34 @@ export class LibcascadeKernel implements CadKernel {
         shape.delete();
         throw error;
       }
+    } catch (error) {
+      if (error instanceof WebAssembly.RuntimeError) this.resetInstance();
+      throw error;
     } finally {
-      reader.delete();
-      oc.FS.unlink(filePath);
+      try {
+        reader.delete();
+        oc.FS.unlink(filePath);
+      } catch {
+        // The instance may be unusable after a WebAssembly trap.
+      }
     }
+  }
+
+  /** Discards the WebAssembly instance (and its heap) so the next load starts clean. */
+  private resetInstance(): void {
+    try {
+      this.shape?.delete();
+    } catch {
+      // The instance is being discarded anyway.
+    }
+    this.shape = undefined;
+    this.stepBytes = undefined;
+    this.bodyCount = 0;
+    this.faceCount = 0;
+    this.faceTangency = undefined;
+    this.edgeTangency = undefined;
+    this.oc = undefined;
+    this.initialization = undefined;
   }
 
   getBodyCount(): number {
@@ -158,6 +209,15 @@ export class LibcascadeKernel implements CadKernel {
   }
 
   getTessellation(): TriangleMesh[] {
+    try {
+      return this.tessellate();
+    } catch (error) {
+      if (error instanceof WebAssembly.RuntimeError) this.resetInstance();
+      throw error;
+    }
+  }
+
+  private tessellate(): TriangleMesh[] {
     if (!this.oc || !this.shape) {
       throw new Error("No STEP geometry has been loaded.");
     }
