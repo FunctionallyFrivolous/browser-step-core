@@ -1825,7 +1825,7 @@ test("body outlines default to black, follow style edits and skip hidden bodies"
   assert.equal(renders.length, 0);
   setGeometryGroupHiddenBodies(group, new Set());
   pass.render(renderer, camera, 1);
-  assert.equal(renders.length, 3);
+  assert.equal(renders.length, 6);
   pass.dispose();
   disposeGroup(group);
 });
@@ -1859,7 +1859,7 @@ test("self-occlusion boundaries become styled lines while selection keeps its ma
     },
     render: (scene) => {
       if (scene.children[0] instanceof LineSegments2) {
-        lines.push(scene.children[0]);
+        if (target === null) lines.push(scene.children[0]);
         return;
       }
       const material = scene.children[0]?.material;
@@ -1878,6 +1878,7 @@ test("self-occlusion boundaries become styled lines while selection keeps its ma
   assert.deepEqual(overlays.map(({ useDepth, radius, color }) =>
     ({ useDepth, radius, color })), [
     { useDepth: 1, radius: 1, color: 0xff0000 },
+    { useDepth: 2, radius: 1, color: 0xff0000 },
     { useDepth: 0, radius: 3, color: 0xff0000 },
   ]);
   assert.match(overlays[0].shader, /isSelfOcclusion/);
@@ -1890,32 +1891,32 @@ test("self-occlusion boundaries become styled lines while selection keeps its ma
   assert.equal(lines[0].material.dashSize, 3);
   assert.deepEqual(Array.from(lines[0].geometry.attributes.instanceDistanceStart.data.array), [0, 0.5, 0.5, 1]);
   pass.render(renderer, camera, 2);
-  assert.equal(readCount, 1);
+  assert.equal(readCount, 2);
   assert.equal(lines.length, 2);
   assert.equal(lines[0], lines[1]);
   let disposed = false;
   lines[0].geometry.addEventListener("dispose", () => { disposed = true; });
   setGeometryGroupBodyOutlineStyle(group, { dashSize: 0 }, [1]);
   pass.render(renderer, camera, 2);
-  assert.equal(readCount, 2);
+  assert.equal(readCount, 4);
   assert.equal(disposed, true);
   assert.equal(lines[2].material.dashed, false);
   camera.position.x = 1;
   camera.updateMatrixWorld();
   pass.render(renderer, camera, 2);
-  assert.equal(readCount, 3);
+  assert.equal(readCount, 6);
   pass.setSize(120, 100);
   pass.render(renderer, camera, 2);
-  assert.equal(readCount, 4);
+  assert.equal(readCount, 8);
   setGeometryGroupHiddenBodies(group, new Set([1]));
   pass.render(renderer, camera, 2);
-  assert.equal(readCount, 4);
+  assert.equal(readCount, 8);
   setGeometryGroupHiddenBodies(group, new Set());
   pass.render(renderer, camera, 2);
-  assert.equal(readCount, 5);
+  assert.equal(readCount, 10);
   pass.setGroup(group);
   pass.render(renderer, camera, 2);
-  assert.equal(readCount, 6);
+  assert.equal(readCount, 12);
   pass.dispose();
   disposeGroup(group);
 });
@@ -1956,6 +1957,61 @@ test("self-occlusion depth scaling tracks camera projection and drawing buffer s
     ]);
   }
   assert.equal(projections.length, 2);
+  pass.dispose();
+  disposeGroup(group);
+});
+
+test("full silhouettes use foreground face opacity without changing overlap contours", () => {
+  const group = createGeometryGroup([
+    { faceIndex: 0, bodyIndex: 1, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) },
+    { faceIndex: 1, bodyIndex: 2, positions: new Float32Array([0, 0, 1, 1, 0, 1, 0, 1, 1]), indices: new Uint32Array([0, 1, 2]) },
+  ]);
+  setGeometryGroupBodyOutlines(group, [1], true);
+  const pass = new BodySilhouettePass();
+  pass.setSize(100, 100);
+  pass.setGroup(group);
+  const camera = new THREE.OrthographicCamera();
+  const foreground = group.children.find((child) => child.userData.faceIndex === 1 && !child.userData.isEdgeLine);
+  let target = null;
+  let reads = 0;
+  const occluders = [];
+  const renderer = {
+    getRenderTarget: () => target,
+    setRenderTarget: (value) => { target = value; },
+    getClearColor: (value) => value,
+    getClearAlpha: () => 1,
+    setClearColor: () => {},
+    clear: () => {},
+    readRenderTargetPixels: (target, x, y, width, height, pixels) => {
+      reads++;
+      pixels[(10 * width + 10) * 4] = 255;
+    },
+    render: (scene) => {
+      const material = scene.children[0]?.material;
+      if (material?.uniforms?.bodyDepth && material.uniforms.opacity) {
+        occluders.push({ count: scene.children.length, opacity: material.uniforms.opacity.value, material });
+      }
+    },
+  };
+  for (const opacity of [0, 0.5, 1]) {
+    foreground.material.opacity = opacity;
+    pass.render(renderer, camera, 1);
+  }
+  assert.deepEqual(occluders.map(({ count, opacity }) => [count, opacity]), [[1, 0], [1, 0.5], [1, 1]]);
+  assert.equal(reads, 6);
+  pass.render(renderer, camera, 1);
+  assert.equal(reads, 6);
+  const material = occluders[0].material;
+  assert.equal(material.blendSrc, THREE.ZeroFactor);
+  assert.equal(material.blendDst, THREE.OneMinusSrcAlphaFactor);
+  assert.match(material.fragmentShader, /faceDepth >= depth - 1\.0 \/ 16777215\.0/);
+  assert.match(material.fragmentShader, /#include <logdepthbuf_fragment>/);
+  assert.match(pass.overlayMaterial.fragmentShader, /fullInside && fullRight/);
+  assert.match(pass.compositeMaterial.fragmentShader, /line\.a \* texture2D\(occlusion, vUv\)\.r/);
+  let disposed = false;
+  material.addEventListener("dispose", () => { disposed = true; });
+  pass.setGroup(group);
+  assert.equal(disposed, true);
   pass.dispose();
   disposeGroup(group);
 });
