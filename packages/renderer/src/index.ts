@@ -657,9 +657,15 @@ export function setGeometryGroupShading(
   group: THREE.Group,
   shadingMode: ShadingMode | number,
   opacity?: number,
+  selectedBodyIndices: ReadonlySet<number> = new Set(),
 ): void {
   group.traverse((object) => {
-    if (!(object instanceof THREE.Mesh)) return;
+    if (
+      !(object instanceof THREE.Mesh) ||
+      object.userData.isEdgeLine ||
+      object.userData.isBodyHidden ||
+      (selectedBodyIndices.size > 0 && !selectedBodyIndices.has(object.userData.bodyIndex))
+    ) return;
 
     const previousMaterial = object.material;
     if (
@@ -1468,7 +1474,7 @@ export function createStepRenderer(
   setOrbitMode(mode: OrbitMode): void;
   setViewState(state: ViewState): void;
   setShadingMode(shadingMode: ShadingMode): void;
-  setShadingIntensity(intensity: number): void;
+  setShadingIntensity(intensity: number, bodyIndices?: readonly number[]): void;
   setEdgeThickness(edgeThickness: number, edgeIndices?: readonly number[]): void;
   setShowSmoothEdges(showSmoothEdges: boolean): void;
   dispose(): void;
@@ -1614,14 +1620,15 @@ export function createStepRenderer(
     controls.update();
   };
 
-  const setShadingIntensity = (intensity: number) => {
+  const setShadingIntensity = (intensity: number, bodyIndices: readonly number[] = []) => {
     const nextIntensity = getShadingIntensity(intensity);
-    if (shadingIntensity === nextIntensity) return;
     shadingIntensity = nextIntensity;
     if (geometryGroup) {
       setGeometryGroupShading(
         geometryGroup,
         shadingIntensity,
+        undefined,
+        new Set(bodyIndices),
       );
     }
   };
