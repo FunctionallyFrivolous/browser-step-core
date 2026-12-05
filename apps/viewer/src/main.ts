@@ -281,7 +281,11 @@ const renderer = createStepRenderer(viewport, (faceIndex, bodyIndex, edgeIndex) 
       clearSelection();
       return;
     } else {
-      if (selectedEdgeGroup) clearSelection();
+      if (selectedEdgeGroup === "outline") clearSelection();
+      else if (selectedEdgeGroup) {
+        selectedEdgeGroup = undefined;
+        edgeGroupSelect.value = "";
+      }
       const edges = tangentToggle.checked ? session.getTangentEdges(edgeIndex) : [edgeIndex];
       const shouldDeselect = edges.every((index) => selectedEdgeIndices.has(index));
       for (const index of edges) {
@@ -496,7 +500,11 @@ hideBodiesButton.addEventListener("click", () => {
 selectionScopeControl.addEventListener("change", (event) => {
   const input = event.target;
   if (!(input instanceof HTMLInputElement) || input.name !== "selection-scope" || !input.checked) return;
-  if (selectedEdgeGroup) clearSelection();
+  if (selectedEdgeGroup === "outline") clearSelection();
+  else if (selectedEdgeGroup) {
+    selectedEdgeGroup = undefined;
+    edgeGroupSelect.value = "";
+  }
   const previousScope = selectionScope;
   selectionScope = input.value === "object"
     ? "object"

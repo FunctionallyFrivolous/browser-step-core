@@ -911,11 +911,12 @@ export function setGeometryGroupEdgeThickness(
   );
   const overrides = group.userData.edgeThicknessOverrides as Map<number, number>;
   if (edgeIndices.length > 0) {
+    const selectedEdges = new Set(edgeIndices);
     const hiddenEdgeIndices = new Set<number>();
     group.traverse((object) => {
       if (
         object.userData.isTopologicalEdgeLine &&
-        edgeIndices.includes(object.userData.edgeIndex) &&
+        selectedEdges.has(object.userData.edgeIndex) &&
         object.userData.isBodyHidden
       ) {
         hiddenEdgeIndices.add(object.userData.edgeIndex);
@@ -930,7 +931,7 @@ export function setGeometryGroupEdgeThickness(
       if (
         !(object instanceof THREE.Mesh) ||
         !object.userData.isTopologicalEdgeLine ||
-        !edgeIndices.includes(object.userData.edgeIndex) ||
+        !selectedEdges.has(object.userData.edgeIndex) ||
         object.userData.isBodyHidden
       ) return;
       (object.material as LineMaterial).linewidth = clampedThickness;
