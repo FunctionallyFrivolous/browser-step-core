@@ -1825,7 +1825,7 @@ test("body outlines default to black, follow style edits and skip hidden bodies"
   assert.equal(renders.length, 0);
   setGeometryGroupHiddenBodies(group, new Set());
   pass.render(renderer, camera, 1);
-  assert.equal(renders.length, 6);
+  assert.equal(renders.length, 5);
   pass.dispose();
   disposeGroup(group);
 });
@@ -2005,6 +2005,8 @@ test("full silhouettes use foreground face opacity without changing overlap cont
   assert.equal(material.blendSrc, THREE.ZeroFactor);
   assert.equal(material.blendDst, THREE.OneMinusSrcAlphaFactor);
   assert.match(material.fragmentShader, /faceDepth >= depth - 1\.0 \/ 16777215\.0/);
+  assert.match(material.fragmentShader, /texture2D\(silhouette, uv\)\.a < 0\.001/);
+  assert.match(material.fragmentShader, /sampleDepth < 1\.0 && distance < nearest/);
   assert.match(material.fragmentShader, /#include <logdepthbuf_fragment>/);
   assert.match(pass.overlayMaterial.fragmentShader, /fullInside && fullRight/);
   assert.match(pass.compositeMaterial.fragmentShader, /line\.a \* texture2D\(occlusion, vUv\)\.r/);
