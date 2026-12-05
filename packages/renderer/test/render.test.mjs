@@ -591,6 +591,43 @@ test("switches between flat and original shading while preserving selection", ()
   disposeGroup(group);
 });
 
+test("blends shading intensity while preserving face appearance and endpoint materials", () => {
+  const meshes = [{
+    faceIndex: 4,
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+    indices: new Uint32Array([0, 1, 2]),
+  }];
+  const group = createGeometryGroup(meshes, 0.25);
+  const mesh = group.children.find((child) => child instanceof THREE.Mesh);
+  setGeometryGroupSelection(group, new Set([4]));
+  setGeometryGroupOpacity(group, 0.3);
+
+  const shader = { uniforms: {}, fragmentShader: THREE.ShaderLib.standard.fragmentShader };
+  mesh.material.onBeforeCompile(shader, null);
+  assert.equal(shader.uniforms.shadingIntensity.value, 0.25);
+  assert.match(shader.fragmentShader, /mix\(diffuseColor\.rgb, outgoingLight, shadingIntensity\)/);
+  assert.match(shader.fragmentShader, /uniform float shadingIntensity;/);
+  assert.match(shader.fragmentShader, /gl_FragDepth \+=/);
+
+  const color = mesh.material.color.getHex();
+  const intermediateKey = mesh.material.customProgramCacheKey();
+  setGeometryGroupShading(group, 1);
+  assert.ok(mesh.material instanceof THREE.MeshStandardMaterial);
+  assert.notEqual(mesh.material.customProgramCacheKey(), intermediateKey);
+  assert.equal(mesh.material.color.getHex(), color);
+  assert.equal(mesh.material.opacity, 0.3);
+  setGeometryGroupShading(group, 0);
+  assert.ok(mesh.material instanceof THREE.MeshBasicMaterial);
+  assert.equal(mesh.material.color.getHex(), color);
+  assert.equal(mesh.material.opacity, 0.3);
+
+  for (const [value, Material] of [[-1, THREE.MeshBasicMaterial], [2, THREE.MeshStandardMaterial], [NaN, THREE.MeshBasicMaterial]]) {
+    setGeometryGroupShading(group, value);
+    assert.ok(mesh.material instanceof Material);
+  }
+  disposeGroup(group);
+});
+
 test("sets opacity on all face meshes without changing boundary overlays", () => {
   const group = createGeometryGroup([
     {
