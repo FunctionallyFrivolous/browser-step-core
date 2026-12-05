@@ -500,7 +500,7 @@ freeOrbitToggle.addEventListener("change", () => {
 });
 shadingSlider.addEventListener("input", () => {
   const intensity = Number(shadingSlider.value);
-  renderer.setShadingIntensity(intensity);
+  renderer.setShadingIntensity(intensity, getSelectedBodyIndices());
   shadingValue.value = `${Math.round(intensity * 100)}%`;
   shadingValue.textContent = shadingValue.value;
 });

@@ -628,6 +628,44 @@ test("blends shading intensity while preserving face appearance and endpoint mat
   disposeGroup(group);
 });
 
+test("applies shading to selected bodies or all visible bodies without changing hidden bodies", () => {
+  const group = createGeometryGroup([0, 1, 2, 3].map((faceIndex) => ({
+    faceIndex,
+    bodyIndex: faceIndex < 2 ? 0 : faceIndex - 1,
+    positions: new Float32Array([0, 0, faceIndex, 1, 0, faceIndex, 0, 1, faceIndex]),
+    indices: new Uint32Array([0, 1, 2]),
+  })));
+  const faces = group.children.filter((child) => child instanceof THREE.Mesh && !child.userData.isEdgeLine);
+  const materials = () => faces.map((face) => face.material);
+  setGeometryGroupShading(group, 1, undefined, new Set([2]));
+  const initial = materials();
+
+  setGeometryGroupSelection(group, new Set([0, 1]));
+  setGeometryGroupOpacity(group, 0.3, new Set([0]));
+  setGeometryGroupHiddenBodies(group, new Set([2]));
+  setGeometryGroupShading(group, 1, undefined, new Set([0, 2]));
+  assert.ok(faces[0].material instanceof THREE.MeshStandardMaterial);
+  assert.ok(faces[1].material instanceof THREE.MeshStandardMaterial);
+  assert.equal(faces[2].material, initial[2]);
+  assert.equal(faces[3].material, initial[3]);
+  assert.equal(faces[0].material.opacity, 0.3);
+
+  const selectedMaterials = materials();
+  setGeometryGroupShading(group, 1, undefined, new Set([1]));
+  assert.equal(faces[0].material, selectedMaterials[0]);
+  assert.ok(faces[2].material instanceof THREE.MeshStandardMaterial);
+
+  setGeometryGroupShading(group, 0);
+  assert.ok(faces.slice(0, 3).every((face) => face.material instanceof THREE.MeshBasicMaterial));
+  assert.equal(faces[3].material, initial[3]);
+  assert.ok(faces[3].material instanceof THREE.MeshStandardMaterial);
+  setGeometryGroupHiddenBodies(group, new Set());
+  assert.equal(faces[3].material, initial[3]);
+  setGeometryGroupShading(group, 1);
+  assert.ok(faces.every((face) => face.material instanceof THREE.MeshStandardMaterial));
+  disposeGroup(group);
+});
+
 test("sets opacity on all face meshes without changing boundary overlays", () => {
   const group = createGeometryGroup([
     {
