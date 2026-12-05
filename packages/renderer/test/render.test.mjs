@@ -1920,6 +1920,57 @@ test("self-occlusion boundaries become styled lines while selection keeps its ma
   disposeGroup(group);
 });
 
+test("body outlines extract full contours and are occluded by every visible body", () => {
+  const group = createGeometryGroup([
+    { faceIndex: 0, bodyIndex: 1, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) },
+    { faceIndex: 1, bodyIndex: 2, positions: new Float32Array([0, 0, 1, 1, 0, 1, 0, 1, 1]), indices: new Uint32Array([0, 1, 2]) },
+  ]);
+  setGeometryGroupBodyOutlines(group, [1], true);
+  const pass = new BodySilhouettePass();
+  pass.setSize(100, 100);
+  pass.setGroup(group);
+  let target = null;
+  let ownerColors = [];
+  let outlineShader = "";
+  let lineShader = "";
+  const renderer = {
+    getRenderTarget: () => target,
+    setRenderTarget: (value) => { target = value; },
+    getClearColor: (value) => value,
+    getClearAlpha: () => 1,
+    setClearColor: () => {},
+    clear: () => {},
+    readRenderTargetPixels: (target, x, y, width, height, pixels) => {
+      pixels[(10 * width + 10) * 4] = 255;
+    },
+    render: (scene) => {
+      const ownerMaterials = [...new Set(scene.children
+        .map((object) => object.material)
+        .filter((material) => material?.uniforms?.ownerColor))];
+      if (ownerMaterials.length) {
+        ownerColors = ownerMaterials.map((material) => material.uniforms.ownerColor.value.toArray());
+      }
+      const material = scene.children[0]?.material;
+      if (material?.uniforms?.useDepth?.value === 1) outlineShader = material.fragmentShader;
+      if (scene.children[0] instanceof LineSegments2) {
+        const shader = { uniforms: {}, fragmentShader: "void main() {" };
+        material.onBeforeCompile(shader);
+        lineShader = shader.fragmentShader;
+      }
+    },
+  };
+  pass.render(renderer, new THREE.OrthographicCamera(), 1);
+  assert.equal(ownerColors.length, 2);
+  assert.ok(ownerColors.every((color) => color[3] === 1));
+  assert.notDeepEqual(ownerColors[0].slice(0, 3), ownerColors[1].slice(0, 3));
+  assert.match(outlineShader, /return texture2D\(mask, uv\)\.r >= 0\.5;/);
+  assert.doesNotMatch(outlineShader, /sceneDepth/);
+  assert.match(lineShader, /owner\.a > 0\.5 && any\(greaterThan\(abs\(owner\.rgb - outlineOwner\)/);
+  assert.match(lineShader, /texture2D\(bodyDepth, outlineUv\)\.r > texture2D\(sceneDepth, outlineUv\)\.r/);
+  pass.dispose();
+  disposeGroup(group);
+});
+
 test("self-occlusion depth scaling tracks camera projection and drawing buffer size", () => {
   const group = createGeometryGroup([
     { faceIndex: 0, bodyIndex: 1, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) },
