@@ -1925,6 +1925,7 @@ test("body outlines extract full contours and are occluded by every visible body
     { faceIndex: 0, bodyIndex: 1, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) },
     { faceIndex: 1, bodyIndex: 2, positions: new Float32Array([0, 0, 1, 1, 0, 1, 0, 1, 1]), indices: new Uint32Array([0, 1, 2]) },
   ]);
+  setGeometryGroupStyle(group, { faceColor: 0x9caec2, opacity: 0.2, visible: true });
   setGeometryGroupBodyOutlines(group, [1], true);
   const pass = new BodySilhouettePass();
   pass.setSize(100, 100);
@@ -1933,6 +1934,7 @@ test("body outlines extract full contours and are occluded by every visible body
   let ownerColors = [];
   let outlineShader = "";
   let lineShader = "";
+  let readCount = 0;
   const renderer = {
     getRenderTarget: () => target,
     setRenderTarget: (value) => { target = value; },
@@ -1941,6 +1943,7 @@ test("body outlines extract full contours and are occluded by every visible body
     setClearColor: () => {},
     clear: () => {},
     readRenderTargetPixels: (target, x, y, width, height, pixels) => {
+      readCount++;
       pixels[(10 * width + 10) * 4] = 255;
     },
     render: (scene) => {
@@ -1953,7 +1956,7 @@ test("body outlines extract full contours and are occluded by every visible body
       const material = scene.children[0]?.material;
       if (material?.uniforms?.useDepth?.value === 1) outlineShader = material.fragmentShader;
       if (scene.children[0] instanceof LineSegments2) {
-        const shader = { uniforms: {}, fragmentShader: "void main() {" };
+        const shader = { uniforms: {}, fragmentShader: "void main() {\n float alpha = opacity;" };
         material.onBeforeCompile(shader);
         lineShader = shader.fragmentShader;
       }
@@ -1961,12 +1964,17 @@ test("body outlines extract full contours and are occluded by every visible body
   };
   pass.render(renderer, new THREE.OrthographicCamera(), 1);
   assert.equal(ownerColors.length, 2);
-  assert.ok(ownerColors.every((color) => color[3] === 1));
+  assert.ok(ownerColors.every((color) => color[3] === 0.2));
   assert.notDeepEqual(ownerColors[0].slice(0, 3), ownerColors[1].slice(0, 3));
   assert.match(outlineShader, /return texture2D\(mask, uv\)\.r >= 0\.5;/);
   assert.doesNotMatch(outlineShader, /sceneDepth/);
-  assert.match(lineShader, /owner\.a > 0\.5 && any\(greaterThan\(abs\(owner\.rgb - outlineOwner\)/);
+  assert.match(lineShader, /alpha \*= 1\.0 - clamp\(owner\.a, 0\.0, 1\.0\)/);
   assert.match(lineShader, /texture2D\(bodyDepth, outlineUv\)\.r > texture2D\(sceneDepth, outlineUv\)\.r/);
+  assert.equal(readCount, 1);
+  setGeometryGroupStyle(group, { faceColor: 0x9caec2, opacity: 1, visible: true });
+  pass.render(renderer, new THREE.OrthographicCamera(), 1);
+  assert.ok(ownerColors.every((color) => color[3] === 1));
+  assert.equal(readCount, 2);
   pass.dispose();
   disposeGroup(group);
 });

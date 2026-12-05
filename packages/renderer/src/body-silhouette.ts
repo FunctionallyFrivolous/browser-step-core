@@ -33,7 +33,7 @@ export class BodySilhouettePass {
   private readonly lineCamera = new THREE.OrthographicCamera(0, 1, 1, 0, -1, 1);
   private readonly lines = new Map<number, LineSegments2>();
   private outlineKey = "";
-  private readonly ownerMaterials = new Map<number, THREE.ShaderMaterial>();
+  private readonly ownerMaterials = new Set<THREE.ShaderMaterial>();
   private readonly ownerScene = new THREE.Scene();
   private readonly outlineMaskMaterial = new THREE.MeshBasicMaterial({
     color: 0xffffff,
@@ -181,7 +181,7 @@ export class BodySilhouettePass {
     this.clearLines();
     this.outlineKey = "";
     this.bodies.clear();
-    for (const material of this.ownerMaterials.values()) material.dispose();
+    for (const material of this.ownerMaterials) material.dispose();
     this.ownerMaterials.clear();
     group.traverse((object) => {
       if (!(object instanceof THREE.Mesh) || object.userData.isEdgeLine) return;
@@ -191,39 +191,36 @@ export class BodySilhouettePass {
       mask.matrixAutoUpdate = false;
       const outlineMask = new THREE.Mesh(object.geometry, this.outlineMaskMaterial);
       outlineMask.matrixAutoUpdate = false;
-      let ownerMaterial = this.ownerMaterials.get(bodyIndex);
-      if (!ownerMaterial) {
-        ownerMaterial = new THREE.ShaderMaterial({
-          uniforms: { ownerColor: { value: new THREE.Vector4() } },
-          vertexShader: `
-            #include <common>
-            #include <logdepthbuf_pars_vertex>
-            void main() {
-              gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-              #include <logdepthbuf_vertex>
-            }
-          `,
-          fragmentShader: `
-            uniform vec4 ownerColor;
-            #include <logdepthbuf_pars_fragment>
-            void main() {
-              #include <logdepthbuf_fragment>
-              #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
-                if (vIsPerspective > 0.5) {
-                  float logDepth = log2(vFragDepth) * logDepthBufFC * 0.5;
-                  gl_FragDepth += max(abs(dFdx(logDepth)), abs(dFdy(logDepth))) + 1.0 / 16777215.0;
-                }
-              #endif
-              gl_FragColor = ownerColor;
-            }
-          `,
-          side: THREE.DoubleSide,
-          polygonOffset: true,
-          polygonOffsetFactor: 1,
-          polygonOffsetUnits: 1,
-        });
-        this.ownerMaterials.set(bodyIndex, ownerMaterial);
-      }
+      const ownerMaterial = new THREE.ShaderMaterial({
+        uniforms: { ownerColor: { value: new THREE.Vector4() } },
+        vertexShader: `
+          #include <common>
+          #include <logdepthbuf_pars_vertex>
+          void main() {
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            #include <logdepthbuf_vertex>
+          }
+        `,
+        fragmentShader: `
+          uniform vec4 ownerColor;
+          #include <logdepthbuf_pars_fragment>
+          void main() {
+            #include <logdepthbuf_fragment>
+            #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
+              if (vIsPerspective > 0.5) {
+                float logDepth = log2(vFragDepth) * logDepthBufFC * 0.5;
+                gl_FragDepth += max(abs(dFdx(logDepth)), abs(dFdy(logDepth))) + 1.0 / 16777215.0;
+              }
+            #endif
+            gl_FragColor = ownerColor;
+          }
+        `,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: 1,
+        polygonOffsetUnits: 1,
+      });
+      this.ownerMaterials.add(ownerMaterial);
       const owner = new THREE.Mesh(object.geometry, ownerMaterial);
       owner.matrixAutoUpdate = false;
       body.push({ source: object, mask, outlineMask, owner });
@@ -265,7 +262,10 @@ export class BodySilhouettePass {
         camera.projectionMatrix.elements, camera.matrixWorldInverse.elements,
         outlinedBodies,
         [...this.bodies].map(([index, body]) => [
-          index, body.map(({ source }) => [source.visible, source.matrixWorld.elements]),
+          index, body.map(({ source }) => [
+            source.visible, source.matrixWorld.elements,
+            (Array.isArray(source.material) ? source.material[0] : source.material).opacity,
+          ]),
         ]),
       ]);
       if (key !== this.outlineKey) {
@@ -273,23 +273,20 @@ export class BodySilhouettePass {
         this.outlineKey = "";
       }
       if (outlinedBodies.length > 0 && key !== this.outlineKey) {
-        const outlinedStyles = new Map(outlinedBodies);
         let ownerId = 0;
-        const ownerIds = new Map<number, THREE.Vector3>();
         for (const [bodyIndex, body] of this.bodies) {
-          const style = outlinedStyles.get(bodyIndex);
-          const ownerColor = this.ownerMaterials.get(bodyIndex)?.uniforms.ownerColor.value as
-            THREE.Vector4 | undefined;
           ownerId++;
           const id = new THREE.Vector3(
             (ownerId & 255) / 255, ((ownerId >> 8) & 255) / 255, ((ownerId >> 16) & 255) / 255,
           );
-          ownerColor?.set(id.x, id.y, id.z, 1);
-          if (style) {
-            ownerIds.set(bodyIndex, id);
-          }
           for (const { source, owner } of body) {
             if (!source.visible) continue;
+            const sourceMaterial = Array.isArray(source.material)
+              ? source.material[0]
+              : source.material;
+            (owner.material as THREE.ShaderMaterial).uniforms.ownerColor.value.set(
+              id.x, id.y, id.z, THREE.MathUtils.clamp(sourceMaterial.opacity, 0, 1),
+            );
             owner.matrix.copy(source.matrixWorld);
             this.ownerScene.add(owner);
           }
@@ -309,7 +306,7 @@ export class BodySilhouettePass {
           renderer.readRenderTargetPixels(
             this.contourTarget, x, y, width, height, pixels,
           );
-          this.createLines(bodyIndex, style, pixels, pixelRatio, ownerIds.get(bodyIndex)!, bounds);
+          this.createLines(bodyIndex, style, pixels, pixelRatio, bounds);
         }
         this.outlineKey = key;
       }
@@ -387,7 +384,6 @@ export class BodySilhouettePass {
     style: BodyOutlineStyle,
     pixels: Uint8Array,
     pixelRatio: number,
-    ownerId: THREE.Vector3,
     bounds: { x: number; y: number; width: number; height: number },
   ): void {
     const { positions, distances } = traceOutlineContours(
@@ -411,22 +407,26 @@ export class BodySilhouettePass {
     material.resolution.set(this.target.width / pixelRatio, this.target.height / pixelRatio);
     material.onBeforeCompile = (shader) => {
       shader.uniforms.ownerMask = { value: this.ownerTarget.texture };
-      shader.uniforms.outlineOwner = { value: ownerId };
       shader.uniforms.outlineSize = { value: new THREE.Vector2(this.target.width, this.target.height) };
       shader.uniforms.bodyDepth = { value: this.target.depthTexture };
       shader.uniforms.sceneDepth = { value: this.ownerTarget.depthTexture };
       shader.fragmentShader = shader.fragmentShader.replace(
         "void main() {",
         `uniform sampler2D ownerMask;
-         uniform vec3 outlineOwner;
          uniform vec2 outlineSize;
-        uniform sampler2D bodyDepth;
-        uniform sampler2D sceneDepth;
-        void main() {
-          vec2 outlineUv = gl_FragCoord.xy / outlineSize;
-          vec4 owner = texture2D(ownerMask, outlineUv);
-          if (owner.a > 0.5 && any(greaterThan(abs(owner.rgb - outlineOwner), vec3(0.001)))) discard;
-          if (texture2D(bodyDepth, outlineUv).r > texture2D(sceneDepth, outlineUv).r + 0.00001) discard;`,
+         uniform sampler2D bodyDepth;
+         uniform sampler2D sceneDepth;
+         void main() {`,
+      );
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "float alpha = opacity;",
+        `float alpha = opacity;
+         vec2 outlineUv = gl_FragCoord.xy / outlineSize;
+         vec4 owner = texture2D(ownerMask, outlineUv);
+         if (any(greaterThan(owner.rgb, vec3(0.001))) &&
+             texture2D(bodyDepth, outlineUv).r > texture2D(sceneDepth, outlineUv).r + 0.00001) {
+           alpha *= 1.0 - clamp(owner.a, 0.0, 1.0);
+         }`,
       );
     };
     const line = new LineSegments2(geometry, material);
@@ -486,7 +486,7 @@ export class BodySilhouettePass {
     this.ownerTarget.dispose();
     this.contourTarget.dispose();
     this.clearLines();
-    for (const material of this.ownerMaterials.values()) material.dispose();
+    for (const material of this.ownerMaterials) material.dispose();
     this.ownerMaterials.clear();
     this.outlineMaskMaterial.dispose();
     this.maskMaterial.dispose();
