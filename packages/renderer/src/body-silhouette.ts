@@ -424,7 +424,8 @@ export class BodySilhouettePass {
          vec2 outlineUv = gl_FragCoord.xy / outlineSize;
          vec4 owner = texture2D(ownerMask, outlineUv);
          if (any(greaterThan(owner.rgb, vec3(0.001))) &&
-             texture2D(bodyDepth, outlineUv).r > texture2D(sceneDepth, outlineUv).r + 0.00001) {
+             texture2D(bodyDepth, outlineUv).r > texture2D(sceneDepth, outlineUv).r) {
+           if (owner.a >= 0.999) discard;
            alpha *= 1.0 - clamp(owner.a, 0.0, 1.0);
          }`,
       );

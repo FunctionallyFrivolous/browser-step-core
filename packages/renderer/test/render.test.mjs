@@ -1969,7 +1969,8 @@ test("body outlines extract full contours and are occluded by every visible body
   assert.match(outlineShader, /return texture2D\(mask, uv\)\.r >= 0\.5;/);
   assert.doesNotMatch(outlineShader, /sceneDepth/);
   assert.match(lineShader, /alpha \*= 1\.0 - clamp\(owner\.a, 0\.0, 1\.0\)/);
-  assert.match(lineShader, /texture2D\(bodyDepth, outlineUv\)\.r > texture2D\(sceneDepth, outlineUv\)\.r/);
+  assert.match(lineShader, /owner\.a >= 0\.999\) discard/);
+  assert.match(lineShader, /texture2D\(bodyDepth, outlineUv\)\.r > texture2D\(sceneDepth, outlineUv\)\.r\)/);
   assert.equal(readCount, 1);
   setGeometryGroupStyle(group, { faceColor: 0x9caec2, opacity: 1, visible: true });
   pass.render(renderer, new THREE.OrthographicCamera(), 1);
