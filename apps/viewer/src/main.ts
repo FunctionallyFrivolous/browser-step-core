@@ -86,9 +86,18 @@ freeOrbitToggle.setAttribute("aria-label", "Free orbit controls");
 orbitModeControl.append(freeOrbitToggle, "Free Orbit");
 
 const lightingControl = document.createElement("label");
-const lightingToggle = document.createElement("input");
-lightingToggle.type = "checkbox";
-lightingControl.append(lightingToggle, "Model Shading");
+lightingControl.className = "shading-control";
+const shadingSlider = document.createElement("input");
+shadingSlider.type = "range";
+shadingSlider.min = "0";
+shadingSlider.max = "1";
+shadingSlider.step = "0.01";
+shadingSlider.value = "0";
+shadingSlider.setAttribute("aria-label", "Model Shading");
+const shadingValue = document.createElement("output");
+shadingValue.value = "0%";
+shadingValue.textContent = shadingValue.value;
+lightingControl.append("Model Shading", shadingSlider, shadingValue);
 
 const faceColorControl = document.createElement("label");
 const faceColorInput = document.createElement("input");
@@ -489,8 +498,11 @@ freeOrbitToggle.addEventListener("change", () => {
   const mode: OrbitMode = freeOrbitToggle.checked ? "free" : "constrained";
   renderer.setOrbitMode(mode);
 });
-lightingToggle.addEventListener("change", () => {
-  renderer.setShadingMode(lightingToggle.checked ? "original" : "flat");
+shadingSlider.addEventListener("input", () => {
+  const intensity = Number(shadingSlider.value);
+  renderer.setShadingIntensity(intensity);
+  shadingValue.value = `${Math.round(intensity * 100)}%`;
+  shadingValue.textContent = shadingValue.value;
 });
 faceColorInput.addEventListener("input", () => {
   const color = Number.parseInt(faceColorInput.value.slice(1), 16);

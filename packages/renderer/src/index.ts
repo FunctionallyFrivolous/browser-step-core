@@ -468,7 +468,7 @@ function getSelectionHighlightThickness(edgeThickness: number): number {
 
 export function createGeometryGroup(
   meshes: TriangleMesh[],
-  shadingMode: ShadingMode = "flat",
+  shadingMode: ShadingMode | number = "flat",
   opacity = DEFAULT_FACE_OPACITY,
   edgeThickness = 1,
   showSmoothEdges = true,
@@ -580,11 +580,12 @@ export function createGeometryGroup(
 }
 
 function createFaceMaterial(
-  shadingMode: ShadingMode,
+  shadingMode: ShadingMode | number,
   color: number,
   opacity: number,
 ): THREE.MeshBasicMaterial | THREE.MeshStandardMaterial {
-  const material = shadingMode === "flat"
+  const intensity = getShadingIntensity(shadingMode);
+  const material = intensity === 0
     ? new THREE.MeshBasicMaterial({
       color,
       side: THREE.DoubleSide,
@@ -611,6 +612,15 @@ function createFaceMaterial(
     });
   // Writing logarithmic gl_FragDepth bypasses the hardware polygon offset.
   material.onBeforeCompile = (shader) => {
+    if (intensity > 0 && intensity < 1) {
+      shader.uniforms.shadingIntensity = { value: intensity };
+      shader.fragmentShader = shader.fragmentShader
+        .replace("void main() {", "uniform float shadingIntensity;\nvoid main() {")
+        .replace(
+          "#include <opaque_fragment>",
+          "outgoingLight = mix(diffuseColor.rgb, outgoingLight, shadingIntensity);\n#include <opaque_fragment>",
+        );
+    }
     shader.fragmentShader = shader.fragmentShader.replace(
       "#include <logdepthbuf_fragment>",
       `#include <logdepthbuf_fragment>
@@ -622,7 +632,16 @@ function createFaceMaterial(
       #endif`,
     );
   };
+  material.customProgramCacheKey = () => intensity > 0 && intensity < 1
+    ? "intermediate-shading"
+    : "endpoint-shading";
   return material;
+}
+
+function getShadingIntensity(shading: ShadingMode | number): number {
+  if (shading === "flat") return 0;
+  if (shading === "original") return 1;
+  return THREE.MathUtils.clamp(Number.isFinite(shading) ? shading : 0, 0, 1);
 }
 
 function setFaceMaterialOpacity(
@@ -636,7 +655,7 @@ function setFaceMaterialOpacity(
 
 export function setGeometryGroupShading(
   group: THREE.Group,
-  shadingMode: ShadingMode,
+  shadingMode: ShadingMode | number,
   opacity?: number,
 ): void {
   group.traverse((object) => {
@@ -1449,6 +1468,7 @@ export function createStepRenderer(
   setOrbitMode(mode: OrbitMode): void;
   setViewState(state: ViewState): void;
   setShadingMode(shadingMode: ShadingMode): void;
+  setShadingIntensity(intensity: number): void;
   setEdgeThickness(edgeThickness: number, edgeIndices?: readonly number[]): void;
   setShowSmoothEdges(showSmoothEdges: boolean): void;
   dispose(): void;
@@ -1480,7 +1500,7 @@ export function createStepRenderer(
     orbitMode,
   );
   let geometryGroup: THREE.Group | undefined;
-  let shadingMode: ShadingMode = "flat";
+  let shadingIntensity = 0;
   let selectionScope: SelectionScope = "object";
   let selectedFaceIndices: readonly number[] = [];
   let selectedEdgeIndices: readonly number[] = [];
@@ -1594,15 +1614,20 @@ export function createStepRenderer(
     controls.update();
   };
 
-  const setShadingMode = (nextShadingMode: ShadingMode) => {
-    if (shadingMode === nextShadingMode) return;
-    shadingMode = nextShadingMode;
+  const setShadingIntensity = (intensity: number) => {
+    const nextIntensity = getShadingIntensity(intensity);
+    if (shadingIntensity === nextIntensity) return;
+    shadingIntensity = nextIntensity;
     if (geometryGroup) {
       setGeometryGroupShading(
         geometryGroup,
-        shadingMode,
+        shadingIntensity,
       );
     }
+  };
+
+  const setShadingMode = (mode: ShadingMode) => {
+    setShadingIntensity(getShadingIntensity(mode));
   };
 
   const setStyleState = (style: StyleState) => {
@@ -1769,7 +1794,7 @@ export function createStepRenderer(
 
     geometryGroup = createGeometryGroup(
       meshes,
-      shadingMode,
+      shadingIntensity,
       DEFAULT_FACE_OPACITY,
       edgeThickness,
       showSmoothEdges,
@@ -1826,6 +1851,7 @@ export function createStepRenderer(
     setOrbitMode,
     setViewState,
     setShadingMode,
+    setShadingIntensity,
     setStyleState,
     setBackgroundColor: (color) => background.set(color),
     setFaceColor,
