@@ -24,7 +24,6 @@ import {
   setGeometryGroupEdgeThickness,
   setGeometryGroupEdgeSelection,
   setGeometryGroupFaceColor,
-  setGeometryGroupBodyOutlines,
   getGeometryGroupBodyOutlines,
   getGeometryGroupBodyOutlineStyle,
   setGeometryGroupOutlineSelection,
@@ -1862,23 +1861,19 @@ test("widens the orthographic vertical span for a portrait viewport", () => {
   assert.ok(Math.abs(camera.top - camera.bottom - radius * 4.6) < 1e-10);
 });
 
-test("body outlines default to black, follow style edits and skip hidden bodies", () => {
+test("body outlines default to zero thickness, follow style edits and skip hidden bodies", () => {
   const group = createGeometryGroup([
     { faceIndex: 0, bodyIndex: 1, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) },
     { faceIndex: 1, bodyIndex: 2, positions: new Float32Array([0, 0, 1, 1, 0, 1, 0, 1, 1]), indices: new Uint32Array([0, 1, 2]) },
   ]);
-  setGeometryGroupBodyOutlines(group, [1, 2], true);
   assert.deepEqual(getGeometryGroupBodyOutlines(group), [1, 2]);
+  assert.deepEqual(getGeometryGroupBodyOutlineStyle(group, 1), { color: 0, thickness: 0, dashSize: 0 });
+  assert.deepEqual(getGeometryGroupBodyOutlineStyle(group, 2), { color: 0, thickness: 0, dashSize: 0 });
   setGeometryGroupBodyOutlineStyle(group, { color: 0x00ff00, thickness: 3, dashSize: 2 }, [1]);
   const outlines = group.userData.bodyOutlines;
   assert.deepEqual(outlines.get(1), { color: 0x00ff00, thickness: 3, dashSize: 2 });
-  assert.deepEqual(outlines.get(2), { color: 0, thickness: 1, dashSize: 0 });
-  setGeometryGroupBodyOutlines(group, [1], false);
-  setGeometryGroupBodyOutlineStyle(group, { color: 0xff }, [1]);
-  assert.deepEqual(getGeometryGroupBodyOutlines(group), [2]);
-  setGeometryGroupBodyOutlines(group, [1], true);
-  assert.deepEqual(outlines.get(1), { color: 0x00ff00, thickness: 3, dashSize: 2 });
-  setGeometryGroupBodyOutlines(group, [1], false);
+  setGeometryGroupBodyOutlineStyle(group, { thickness: 0 }, [1]);
+  setGeometryGroupBodyOutlineStyle(group, { thickness: 1 }, [2]);
   setGeometryGroupHiddenBodies(group, new Set([2]));
   setGeometryGroupBodyOutlineStyle(group, { color: 0xff }, [2]);
   assert.equal(outlines.get(2).color, 0);
@@ -1912,7 +1907,6 @@ test("self-occlusion boundaries become styled lines while selection keeps its ma
     { faceIndex: 0, bodyIndex: 1, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) },
     { faceIndex: 1, bodyIndex: 1, positions: new Float32Array([0, 0, 1, 1, 0, 1, 0, 1, 1]), indices: new Uint32Array([0, 1, 2]) },
   ]);
-  setGeometryGroupBodyOutlines(group, [1], true);
   setGeometryGroupBodyOutlineStyle(group, { color: 0x00ff00, thickness: 2, dashSize: 3 }, [1]);
   setGeometryGroupSelection(group, new Set([0, 1]), "object");
   const pass = new BodySilhouettePass();
@@ -2004,6 +1998,28 @@ test("self-occlusion boundaries become styled lines while selection keeps its ma
   pass.setGroup(group);
   pass.render(renderer, camera, 2);
   assert.equal(readCount, 16);
+  setGeometryGroupSelection(group, new Set(), "object");
+  setGeometryGroupBodyOutlineStyle(group, { thickness: 0 }, [1]);
+  const lineCount = lines.length;
+  pass.render(renderer, camera, 2);
+  assert.equal(lines.length, lineCount);
+  setGeometryGroupOutlineSelection(group, [1]);
+  pass.render(renderer, camera, 2);
+  assert.equal(lines.at(-1).material.color.getHex(), 0xff0000);
+  assert.equal(lines.at(-1).material.linewidth, 1);
+  assert.equal(getGeometryGroupBodyOutlineStyle(group, 1).thickness, 0);
+  setGeometryGroupOutlineSelection(group, []);
+  const selectedLineCount = lines.length;
+  pass.render(renderer, camera, 2);
+  assert.equal(lines.length, selectedLineCount);
+  setGeometryGroupOutlineSelection(group, [1]);
+  setGeometryGroupBodyOutlineStyle(group, { thickness: 2 }, [1]);
+  pass.render(renderer, camera, 2);
+  assert.equal(lines.at(-1).material.color.getHex(), 0xff0000);
+  setGeometryGroupOutlineSelection(group, []);
+  pass.render(renderer, camera, 2);
+  assert.equal(lines.at(-1).material.color.getHex(), 0x00ff00);
+  assert.equal(lines.at(-1).material.linewidth, 3);
   pass.dispose();
   disposeGroup(group);
 });
@@ -2012,7 +2028,7 @@ test("self-occlusion depth scaling tracks camera projection and drawing buffer s
   const group = createGeometryGroup([
     { faceIndex: 0, bodyIndex: 1, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) },
   ]);
-  setGeometryGroupBodyOutlines(group, [1], true);
+  setGeometryGroupBodyOutlineStyle(group, { thickness: 1 }, [1]);
   const pass = new BodySilhouettePass();
   pass.setGroup(group);
   let target = null;
@@ -2053,7 +2069,7 @@ test("full silhouettes use foreground face opacity without changing overlap cont
     { faceIndex: 0, bodyIndex: 1, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) },
     { faceIndex: 1, bodyIndex: 2, positions: new Float32Array([0, 0, 1, 1, 0, 1, 0, 1, 1]), indices: new Uint32Array([0, 1, 2]) },
   ]);
-  setGeometryGroupBodyOutlines(group, [1], true);
+  setGeometryGroupBodyOutlineStyle(group, { thickness: 1 }, [1]);
   const pass = new BodySilhouettePass();
   pass.setSize(100, 100);
   pass.setGroup(group);
@@ -2109,7 +2125,7 @@ test("outline depth passes use and decode logarithmic perspective depth", () => 
   const group = createGeometryGroup([
     { faceIndex: 0, bodyIndex: 1, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) },
   ]);
-  setGeometryGroupBodyOutlines(group, [1], true);
+  setGeometryGroupBodyOutlineStyle(group, { thickness: 1 }, [1]);
   const pass = new BodySilhouettePass();
   pass.setGroup(group);
   pass.setSize(100, 100);

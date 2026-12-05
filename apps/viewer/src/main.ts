@@ -106,11 +106,6 @@ faceColorInput.type = "color";
 faceColorInput.setAttribute("aria-label", "Face color");
 faceColorControl.append("Face color", faceColorInput);
 
-const outlineButton = document.createElement("button");
-outlineButton.type = "button";
-outlineButton.textContent = "Show Outline";
-outlineButton.disabled = true;
-
 const edgeColorControl = document.createElement("label");
 const edgeColorInput = document.createElement("input");
 edgeColorInput.type = "color";
@@ -231,7 +226,6 @@ controls.append(
   sampleSelect,
   selectionScopeControl,
   hideBodiesButton,
-  outlineButton,
   faceColorControl,
   edgeColorControl,
   backgroundColorControl,
@@ -346,7 +340,6 @@ selection.subscribe((selectedFaceIndices) => {
   renderer.setSelectedFaces(selectedFaceIndices);
   updateSelectionStatus();
   updateBodyVisibilityControl();
-  updateOutlineControl();
 });
 
 const styleControls = {
@@ -452,11 +445,6 @@ function getVisibleBodyIndices(): number[] {
   return [...bodyFaces.keys()].filter((bodyIndex) => !hiddenBodies.has(bodyIndex));
 }
 
-function getOutlineTargets(): number[] {
-  const selectedBodies = getSelectedBodyIndices().filter((bodyIndex) => !hiddenBodies.has(bodyIndex));
-  return selectedBodies.length > 0 ? selectedBodies : getVisibleBodyIndices();
-}
-
 function getOutlineStyleTargets(): number[] {
   if (selectedEdgeGroup) return selectedEdgeGroup === "outline" ? selectedOutlineIndices : [];
   if (selectionScope === "edge" && selectedEdgeIndices.size > 0) return [];
@@ -465,23 +453,6 @@ function getOutlineStyleTargets(): number[] {
   }
   return getVisibleBodyIndices();
 }
-
-function updateOutlineControl(): void {
-  const targets = getOutlineTargets();
-  const outlined = new Set(renderer.getBodyOutlines());
-  const allShown = targets.length > 0 && targets.every((bodyIndex) => outlined.has(bodyIndex));
-  outlineButton.textContent = allShown ? "Hide Outline" : "Show Outline";
-  outlineButton.disabled = targets.length === 0;
-}
-
-outlineButton.addEventListener("click", () => {
-  if (selectedEdgeGroup === "outline") clearSelection();
-  const targets = getOutlineTargets();
-  const outlined = new Set(renderer.getBodyOutlines());
-  const allShown = targets.length > 0 && targets.every((bodyIndex) => outlined.has(bodyIndex));
-  renderer.setBodyOutlines(targets, !allShown);
-  updateOutlineControl();
-});
 
 hideBodiesButton.addEventListener("click", () => {
   const selectedBodies = getSelectedBodyIndices();
@@ -494,7 +465,6 @@ hideBodiesButton.addEventListener("click", () => {
     renderer.setHiddenBodies([]);
   }
   updateBodyVisibilityControl();
-  updateOutlineControl();
 });
 
 selectionScopeControl.addEventListener("change", (event) => {
@@ -669,7 +639,6 @@ async function loadModel(name: string, readData: () => Promise<ArrayBuffer>): Pr
     hiddenBodies = new Set();
     updateBodyVisibilityControl();
     renderer.renderMeshes(meshes, style.state);
-    updateOutlineControl();
     edgeGroupSelect.disabled = false;
     updateEdgeDashControl();
     fitButton.disabled = false;
