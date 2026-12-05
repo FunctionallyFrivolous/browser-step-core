@@ -32,6 +32,46 @@ export class BodySilhouettePass {
   private readonly lineScene = new THREE.Scene();
   private readonly lineCamera = new THREE.OrthographicCamera(0, 1, 1, 0, -1, 1);
   private readonly lines = new Map<number, LineSegments2>();
+  private readonly silhouetteLines = new Map<number, LineSegments2>();
+  private readonly occlusionTarget = new THREE.WebGLRenderTarget(1, 1, {
+    minFilter: THREE.NearestFilter,
+    magFilter: THREE.NearestFilter,
+    depthBuffer: false,
+  });
+  private readonly silhouetteTarget = new THREE.WebGLRenderTarget(1, 1, {
+    minFilter: THREE.NearestFilter,
+    magFilter: THREE.NearestFilter,
+    depthBuffer: false,
+  });
+  private readonly occlusionScene = new THREE.Scene();
+  private readonly silhouetteScene = new THREE.Scene();
+  private readonly compositeScene = new THREE.Scene();
+  private readonly compositeMaterial = new THREE.ShaderMaterial({
+    uniforms: {
+      silhouette: { value: null },
+      occlusion: { value: null },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = vec4(position.xy, 0.0, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D silhouette;
+      uniform sampler2D occlusion;
+      varying vec2 vUv;
+      void main() {
+        vec4 line = texture2D(silhouette, vUv);
+        gl_FragColor = vec4(line.rgb, line.a * texture2D(occlusion, vUv).r);
+        #include <colorspace_fragment>
+      }
+    `,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+  });
   private outlineKey = "";
   private readonly ownerMaterials = new Map<number, THREE.ShaderMaterial>();
   private readonly ownerScene = new THREE.Scene();
@@ -81,7 +121,7 @@ export class BodySilhouettePass {
       varying vec2 vUv;
       bool isInside(vec2 uv) {
         if (texture2D(mask, uv).r < 0.5) return false;
-        return useDepth < 0.5 || texture2D(bodyDepth, uv).r <= texture2D(sceneDepth, uv).r + 0.00001;
+        return useDepth != 1.0 || texture2D(bodyDepth, uv).r <= texture2D(sceneDepth, uv).r + 0.00001;
       }
       float viewDepth(vec2 uv) {
         float sampledDepth = texture2D(bodyDepth, uv).r;
@@ -116,10 +156,17 @@ export class BodySilhouettePass {
           bool inside = isInside(vUv);
           bool rightInside = isInside(right);
           bool upInside = isInside(up);
-          bool vertical = right.x < 1.0 && (inside != rightInside ||
-            (inside && rightInside && isSelfOcclusion(vUv, vec2(texel.x, 0.0), 1.0)));
-          bool horizontal = up.y < 1.0 && (inside != upInside ||
-            (inside && upInside && isSelfOcclusion(vUv, vec2(0.0, texel.y), 1.0)));
+          bool fullInside = texture2D(mask, vUv).r >= 0.5;
+          bool fullRight = texture2D(mask, right).r >= 0.5;
+          bool fullUp = texture2D(mask, up).r >= 0.5;
+          bool vertical = right.x < 1.0 && (useDepth > 1.5
+            ? inside != rightInside
+            : fullInside && fullRight && (inside != rightInside ||
+              (inside && rightInside && isSelfOcclusion(vUv, vec2(texel.x, 0.0), 1.0))));
+          bool horizontal = up.y < 1.0 && (useDepth > 1.5
+            ? inside != upInside
+            : fullInside && fullUp && (inside != upInside ||
+              (inside && upInside && isSelfOcclusion(vUv, vec2(0.0, texel.y), 1.0))));
           gl_FragColor = vec4(vertical ? 1.0 : 0.0, horizontal ? 1.0 : 0.0, 0.0, 1.0);
           return;
         }
@@ -148,11 +195,12 @@ export class BodySilhouettePass {
   private group?: THREE.Group;
   private readonly bodies = new Map<
     number,
-    Array<{ source: THREE.Mesh; mask: THREE.Mesh; outlineMask: THREE.Mesh; owner: THREE.Mesh }>
+    Array<{ source: THREE.Mesh; mask: THREE.Mesh; outlineMask: THREE.Mesh; owner: THREE.Mesh; occluder: THREE.Mesh }>
   >();
 
   constructor() {
     this.overlayScene.add(new THREE.Mesh(this.overlayGeometry, this.overlayMaterial));
+    this.compositeScene.add(new THREE.Mesh(this.overlayGeometry, this.compositeMaterial));
   }
 
   setSize(width: number, height: number): void {
@@ -160,6 +208,8 @@ export class BodySilhouettePass {
     this.target.setSize(width, height);
     this.ownerTarget.setSize(width, height);
     this.contourTarget.setSize(width, height);
+    this.occlusionTarget.setSize(width, height);
+    this.silhouetteTarget.setSize(width, height);
     this.overlayMaterial.uniforms.texel.value.set(1 / width, 1 / height);
     this.outlineKey = "";
   }
@@ -168,6 +218,9 @@ export class BodySilhouettePass {
     this.group = group;
     this.clearLines();
     this.outlineKey = "";
+    for (const body of this.bodies.values()) {
+      for (const { occluder } of body) (occluder.material as THREE.Material).dispose();
+    }
     this.bodies.clear();
     for (const material of this.ownerMaterials.values()) material.dispose();
     this.ownerMaterials.clear();
@@ -205,7 +258,65 @@ export class BodySilhouettePass {
       }
       const owner = new THREE.Mesh(object.geometry, ownerMaterial);
       owner.matrixAutoUpdate = false;
-      body.push({ source: object, mask, outlineMask, owner });
+      const occluderMaterial = new THREE.ShaderMaterial({
+        uniforms: {
+          bodyDepth: { value: this.target.depthTexture },
+          silhouette: { value: null },
+          texel: this.overlayMaterial.uniforms.texel,
+          opacity: { value: 1 },
+        },
+        vertexShader: `
+          #include <common>
+          #include <logdepthbuf_pars_vertex>
+          void main() {
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            #include <logdepthbuf_vertex>
+          }
+        `,
+        fragmentShader: `
+          uniform sampler2D bodyDepth;
+          uniform sampler2D silhouette;
+          uniform vec2 texel;
+          uniform float opacity;
+          #include <logdepthbuf_pars_fragment>
+          void main() {
+            #include <logdepthbuf_fragment>
+            vec2 uv = gl_FragCoord.xy * texel;
+            if (texture2D(silhouette, uv).a < 0.001) discard;
+            float depth = 1.0;
+            float nearest = 100.0;
+            for (int x = -4; x <= 4; x++) {
+              for (int y = -4; y <= 4; y++) {
+                vec2 offset = vec2(float(x), float(y));
+                float distance = dot(offset, offset);
+                float sampleDepth = texture2D(bodyDepth, uv + offset * texel).r;
+                if (sampleDepth < 1.0 && distance < nearest) {
+                  depth = sampleDepth;
+                  nearest = distance;
+                }
+              }
+            }
+            #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
+              float faceDepth = vIsPerspective > 0.5 ? gl_FragDepth : gl_FragCoord.z;
+            #else
+              float faceDepth = gl_FragCoord.z;
+            #endif
+            if (depth >= 1.0 || faceDepth >= depth - 1.0 / 16777215.0) discard;
+            gl_FragColor = vec4(0.0, 0.0, 0.0, opacity);
+          }
+        `,
+        side: THREE.DoubleSide,
+        transparent: true,
+        forceSinglePass: true,
+        depthTest: false,
+        depthWrite: false,
+        blending: THREE.CustomBlending,
+        blendSrc: THREE.ZeroFactor,
+        blendDst: THREE.OneMinusSrcAlphaFactor,
+      });
+      const occluder = new THREE.Mesh(object.geometry, occluderMaterial);
+      occluder.matrixAutoUpdate = false;
+      body.push({ source: object, mask, outlineMask, owner, occluder });
       this.bodies.set(bodyIndex, body);
     });
   }
@@ -239,12 +350,18 @@ export class BodySilhouettePass {
     uniforms.logDepthFar.value = renderer.capabilities?.logarithmicDepthBuffer &&
       camera instanceof THREE.PerspectiveCamera ? Math.log2(camera.far + 1) : 0;
     try {
+      this.lineCamera.right = this.target.width / pixelRatio;
+      this.lineCamera.top = this.target.height / pixelRatio;
+      this.lineCamera.updateProjectionMatrix();
       const key = outlinedBodies.length === 0 ? "" : JSON.stringify([
         this.target.width, this.target.height, pixelRatio,
         camera.projectionMatrix.elements, camera.matrixWorldInverse.elements,
         outlinedBodies,
         [...this.bodies].map(([index, body]) => [
-          index, body.map(({ source }) => [source.visible, source.matrixWorld.elements]),
+          index, body.map(({ source }) => [
+            source.visible, source.matrixWorld.elements,
+            (source.material as THREE.Material).opacity,
+          ]),
         ]),
       ]);
       if (key !== this.outlineKey) {
@@ -291,15 +408,48 @@ export class BodySilhouettePass {
             this.contourTarget, x, y, width, height, pixels,
           );
           this.createLines(bodyIndex, style, pixels, pixelRatio, ownerIds.get(bodyIndex)!, bounds);
+          uniforms.useDepth.value = 2;
+          this.drawBody(renderer, camera, bodyIndex, true, this.contourTarget);
+          const silhouettePixels = new Uint8Array(width * height * 4);
+          renderer.readRenderTargetPixels(this.contourTarget, x, y, width, height, silhouettePixels);
+          this.createLines(bodyIndex, style, silhouettePixels, pixelRatio, ownerIds.get(bodyIndex)!, bounds, true);
+          uniforms.useDepth.value = 1;
         }
         this.outlineKey = key;
       }
-      if (outlinedBodies.length > 0 && this.lines.size > 0) {
-        this.lineCamera.right = this.target.width / pixelRatio;
-        this.lineCamera.top = this.target.height / pixelRatio;
-        this.lineCamera.updateProjectionMatrix();
+      if (outlinedBodies.length > 0 && (this.lines.size > 0 || this.silhouetteLines.size > 0)) {
         renderer.setRenderTarget(previousTarget);
         renderer.render(this.lineScene, this.lineCamera);
+        for (const [bodyIndex, line] of this.silhouetteLines) {
+          uniforms.useDepth.value = 2;
+          this.drawBody(renderer, camera, bodyIndex, true, this.contourTarget, false);
+          this.silhouetteScene.add(line);
+          renderer.setRenderTarget(this.silhouetteTarget);
+          renderer.setClearColor(0x000000, 0);
+          renderer.clear(true, false, false);
+          renderer.render(this.silhouetteScene, this.lineCamera);
+          this.silhouetteScene.clear();
+          for (const [otherIndex, body] of this.bodies) {
+            if (otherIndex === bodyIndex) continue;
+            for (const { source, occluder } of body) {
+              if (!source.visible) continue;
+              occluder.matrix.copy(source.matrixWorld);
+              const occlusionUniforms = (occluder.material as THREE.ShaderMaterial).uniforms;
+              occlusionUniforms.opacity.value = (source.material as THREE.Material).opacity;
+              occlusionUniforms.silhouette.value = this.silhouetteTarget.texture;
+              this.occlusionScene.add(occluder);
+            }
+          }
+          renderer.setRenderTarget(this.occlusionTarget);
+          renderer.setClearColor(0xffffff, 1);
+          renderer.clear(true, false, false);
+          renderer.render(this.occlusionScene, camera);
+          this.occlusionScene.clear();
+          renderer.setRenderTarget(previousTarget);
+          this.compositeMaterial.uniforms.silhouette.value = this.silhouetteTarget.texture;
+          this.compositeMaterial.uniforms.occlusion.value = this.occlusionTarget.texture;
+          renderer.render(this.compositeScene, this.overlayCamera);
+        }
       }
       uniforms.useDepth.value = 0;
       uniforms.color.value.setHex(0xff0000, THREE.LinearSRGBColorSpace);
@@ -311,6 +461,7 @@ export class BodySilhouettePass {
     } finally {
       this.maskScene.clear();
       this.ownerScene.clear();
+      this.occlusionScene.clear();
       renderer.setRenderTarget(previousTarget);
       renderer.setClearColor(previousColor, previousAlpha);
     }
@@ -364,6 +515,7 @@ export class BodySilhouettePass {
     pixelRatio: number,
     ownerId: THREE.Vector3,
     bounds: { x: number; y: number; width: number; height: number },
+    silhouette = false,
   ): void {
     const { positions, distances } = traceOutlineContours(
       pixels, bounds.width, bounds.height, pixelRatio, bounds.x, bounds.y,
@@ -384,7 +536,9 @@ export class BodySilhouettePass {
       transparent: true,
     });
     material.resolution.set(this.target.width / pixelRatio, this.target.height / pixelRatio);
+    material.customProgramCacheKey = () => silhouette ? "silhouette" : "outline-owner";
     material.onBeforeCompile = (shader) => {
+      if (silhouette) return;
       shader.uniforms.ownerMask = { value: this.ownerTarget.texture };
       shader.uniforms.outlineOwner = { value: ownerId };
       shader.uniforms.outlineSize = { value: new THREE.Vector2(this.target.width, this.target.height) };
@@ -401,17 +555,19 @@ export class BodySilhouettePass {
     };
     const line = new LineSegments2(geometry, material);
     line.frustumCulled = false;
-    this.lines.set(bodyIndex, line);
-    this.lineScene.add(line);
+    (silhouette ? this.silhouetteLines : this.lines).set(bodyIndex, line);
+    if (!silhouette) this.lineScene.add(line);
   }
 
   private clearLines(): void {
-    for (const line of this.lines.values()) {
+    for (const line of [...this.lines.values(), ...this.silhouetteLines.values()]) {
       line.geometry.dispose();
       (line.material as LineMaterial).dispose();
     }
     this.lines.clear();
+    this.silhouetteLines.clear();
     this.lineScene.clear();
+    this.silhouetteScene.clear();
   }
 
   private drawBody(
@@ -420,6 +576,7 @@ export class BodySilhouettePass {
     bodyIndex: number,
     depthTested: boolean,
     previousTarget: THREE.WebGLRenderTarget | null,
+    renderOverlay = true,
   ): boolean {
     const body = this.bodies.get(bodyIndex);
     if (!body) return false;
@@ -434,17 +591,24 @@ export class BodySilhouettePass {
     renderer.setClearColor(0x000000, 0);
     renderer.clear(true, true, false);
     renderer.render(this.maskScene, camera);
-    renderer.setRenderTarget(previousTarget);
-    renderer.render(this.overlayScene, this.overlayCamera);
+    if (renderOverlay) {
+      renderer.setRenderTarget(previousTarget);
+      renderer.render(this.overlayScene, this.overlayCamera);
+    }
     this.maskScene.clear();
     return true;
   }
 
   dispose(): void {
+    for (const body of this.bodies.values()) {
+      for (const { occluder } of body) (occluder.material as THREE.Material).dispose();
+    }
     this.bodies.clear();
     this.target.dispose();
     this.ownerTarget.dispose();
     this.contourTarget.dispose();
+    this.occlusionTarget.dispose();
+    this.silhouetteTarget.dispose();
     this.clearLines();
     for (const material of this.ownerMaterials.values()) material.dispose();
     this.ownerMaterials.clear();
@@ -452,5 +616,6 @@ export class BodySilhouettePass {
     this.maskMaterial.dispose();
     this.overlayGeometry.dispose();
     this.overlayMaterial.dispose();
+    this.compositeMaterial.dispose();
   }
 }
