@@ -1151,6 +1151,14 @@ export function getGeometryGroupBodyOutlines(group: THREE.Group): number[] {
   return [...((group.userData.bodyOutlines as Map<number, BodyOutlineStyle> | undefined)?.keys() ?? [])];
 }
 
+export function getGeometryGroupBodyOutlineStyle(group: THREE.Group, bodyIndex: number): BodyOutlineStyle | undefined {
+  return (group.userData.bodyOutlines as Map<number, BodyOutlineStyle> | undefined)?.get(bodyIndex);
+}
+
+export function setGeometryGroupOutlineSelection(group: THREE.Group, bodyIndices: readonly number[]): void {
+  group.userData.selectedOutlines = new Set(bodyIndices);
+}
+
 export function setGeometryGroupBodyOutlineStyle(
   group: THREE.Group,
   style: Partial<BodyOutlineStyle>,
@@ -1458,6 +1466,8 @@ export function createStepRenderer(
   setHiddenBodies(bodyIndices: readonly number[]): void;
   setBodyOutlines(bodyIndices: readonly number[], visible: boolean): void;
   getBodyOutlines(): number[];
+  getBodyOutlineStyle(bodyIndex: number): BodyOutlineStyle | undefined;
+  setSelectedOutlines(bodyIndices: readonly number[]): void;
   setBodyOutlineStyle(style: Partial<BodyOutlineStyle>, bodyIndices: readonly number[]): void;
   setStyleState(style: StyleState): void;
   setBackgroundColor(color: number): void;
@@ -1739,6 +1749,13 @@ export function createStepRenderer(
 
   const getBodyOutlines = () => geometryGroup ? getGeometryGroupBodyOutlines(geometryGroup) : [];
 
+  const getBodyOutlineStyle = (bodyIndex: number) =>
+    geometryGroup ? getGeometryGroupBodyOutlineStyle(geometryGroup, bodyIndex) : undefined;
+
+  const setSelectedOutlines = (bodyIndices: readonly number[]) => {
+    if (geometryGroup) setGeometryGroupOutlineSelection(geometryGroup, bodyIndices);
+  };
+
   const setBodyOutlineStyle = (style: Partial<BodyOutlineStyle>, bodyIndices: readonly number[]) => {
     if (geometryGroup) setGeometryGroupBodyOutlineStyle(geometryGroup, style, bodyIndices);
   };
@@ -1852,6 +1869,8 @@ export function createStepRenderer(
     setHiddenBodies,
     setBodyOutlines,
     getBodyOutlines,
+    getBodyOutlineStyle,
+    setSelectedOutlines,
     setBodyOutlineStyle,
     fitToView,
     setProjection,

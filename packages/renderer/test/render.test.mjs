@@ -26,6 +26,8 @@ import {
   setGeometryGroupFaceColor,
   setGeometryGroupBodyOutlines,
   getGeometryGroupBodyOutlines,
+  getGeometryGroupBodyOutlineStyle,
+  setGeometryGroupOutlineSelection,
   setGeometryGroupBodyOutlineStyle,
   setGeometryGroupHiddenBodies,
   setGeometryGroupOpacity,
@@ -1969,29 +1971,39 @@ test("self-occlusion boundaries become styled lines while selection keeps its ma
   assert.equal(readCount, 2);
   assert.equal(lines.length, 2);
   assert.equal(lines[0], lines[1]);
+  setGeometryGroupOutlineSelection(group, [1]);
+  pass.render(renderer, camera, 2);
+  assert.equal(lines[2].material.color.getHex(), 0xff0000);
+  assert.equal(lines[2].material.linewidth, 3);
+  assert.equal(lines[2].material.dashed, false);
+  assert.deepEqual(getGeometryGroupBodyOutlineStyle(group, 1), { color: 0x00ff00, thickness: 2, dashSize: 3 });
+  setGeometryGroupOutlineSelection(group, []);
+  pass.render(renderer, camera, 2);
+  assert.equal(lines[3].material.color.getHex(), 0x00ff00);
+  assert.equal(lines[3].material.dashed, true);
   let disposed = false;
-  lines[0].geometry.addEventListener("dispose", () => { disposed = true; });
+  lines[3].geometry.addEventListener("dispose", () => { disposed = true; });
   setGeometryGroupBodyOutlineStyle(group, { dashSize: 0 }, [1]);
   pass.render(renderer, camera, 2);
-  assert.equal(readCount, 4);
+  assert.equal(readCount, 8);
   assert.equal(disposed, true);
-  assert.equal(lines[2].material.dashed, false);
+  assert.equal(lines[4].material.dashed, false);
   camera.position.x = 1;
   camera.updateMatrixWorld();
   pass.render(renderer, camera, 2);
-  assert.equal(readCount, 6);
+  assert.equal(readCount, 10);
   pass.setSize(120, 100);
   pass.render(renderer, camera, 2);
-  assert.equal(readCount, 8);
+  assert.equal(readCount, 12);
   setGeometryGroupHiddenBodies(group, new Set([1]));
   pass.render(renderer, camera, 2);
-  assert.equal(readCount, 8);
+  assert.equal(readCount, 12);
   setGeometryGroupHiddenBodies(group, new Set());
   pass.render(renderer, camera, 2);
-  assert.equal(readCount, 10);
+  assert.equal(readCount, 14);
   pass.setGroup(group);
   pass.render(renderer, camera, 2);
-  assert.equal(readCount, 12);
+  assert.equal(readCount, 16);
   pass.dispose();
   disposeGroup(group);
 });

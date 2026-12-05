@@ -326,10 +326,16 @@ export class BodySilhouettePass {
     if (!group?.visible) return;
     const selectedBodies = group.userData.selectedBodies as Set<number> | undefined;
     const outlines = group.userData.bodyOutlines as Map<number, BodyOutlineStyle> | undefined;
+    const selectedOutlines = group.userData.selectedOutlines as Set<number> | undefined;
     const hiddenBodies = group.userData.hiddenBodies as Set<number> | undefined;
     const outlinedBodies = [...(outlines ?? [])].filter(
-      ([bodyIndex, style]) => style.thickness > 0 && !hiddenBodies?.has(bodyIndex),
-    );
+      ([bodyIndex, style]) => (style.thickness > 0 || selectedOutlines?.has(bodyIndex)) && !hiddenBodies?.has(bodyIndex),
+    ).map(([bodyIndex, style]): [number, BodyOutlineStyle] => [
+      bodyIndex,
+      selectedOutlines?.has(bodyIndex)
+        ? { color: 0xff0000, thickness: Math.min(Math.max(1, style.thickness * 1.5), 3) / 1.5, dashSize: 0 }
+        : style,
+    ]);
     if (outlinedBodies.length === 0 && this.outlineKey) {
       this.clearLines();
       this.outlineKey = "";
