@@ -15,7 +15,7 @@ import {
 } from "@browser-step/renderer";
 import { defaultSample, sampleModels } from "@browser-step/samples";
 import { updateEdgeStyleControls, updateFaceStyleControls } from "./selection-style";
-import { getEdgeGroup } from "./edge-groups";
+import { getEdgeGroup, getEdgeGroupBodies } from "./edge-groups";
 
 const app = document.querySelector<HTMLDivElement>("#app");
 
@@ -561,10 +561,9 @@ edgeDashSlider.addEventListener("input", () => {
   updateEdgeDashControl();
 });
 function selectEdgeGroup(group: "hard" | "soft" | "outline"): void {
-  const visibleFaceIndices = [...bodyFaces]
-    .filter(([bodyIndex]) => !hiddenBodies.has(bodyIndex))
-    .flatMap(([, faceIndices]) => faceIndices);
-  const visibleEdgeIndices = renderer.getEdgeIndicesForFaces(visibleFaceIndices);
+  const targetBodies = getEdgeGroupBodies(getVisibleBodyIndices(), getSelectedBodyIndices());
+  const targetFaces = targetBodies.flatMap((bodyIndex) => bodyFaces.get(bodyIndex) ?? []);
+  const targetEdges = renderer.getEdgeIndicesForFaces(targetFaces);
   setSnapViewMode(false);
   clearSelection();
   selectedEdgeGroup = group;
@@ -575,12 +574,12 @@ function selectEdgeGroup(group: "hard" | "soft" | "outline"): void {
   tangentToggle.disabled = false;
   renderer.setSelectionScope(selectionScope);
   if (group === "outline") {
-    const visibleBodies = new Set(getVisibleBodyIndices());
-    selectedOutlineIndices = renderer.getBodyOutlines().filter((bodyIndex) => visibleBodies.has(bodyIndex));
+    const targetBodySet = new Set(targetBodies);
+    selectedOutlineIndices = renderer.getBodyOutlines().filter((bodyIndex) => targetBodySet.has(bodyIndex));
     renderer.setSelectedOutlines(selectedOutlineIndices);
     updateEdgeStyleControls(styleControls, renderer.getBodyOutlineStyle(selectedOutlineIndices[0]));
   } else {
-    for (const edgeIndex of getEdgeGroup(group, visibleEdgeIndices, session.getSmoothEdges())) {
+    for (const edgeIndex of getEdgeGroup(group, targetEdges, session.getSmoothEdges())) {
       selectedEdgeIndices.add(edgeIndex);
     }
     const firstEdge = selectedEdgeIndices.values().next().value;
