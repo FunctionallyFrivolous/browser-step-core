@@ -466,6 +466,8 @@ function getSelectionHighlightThickness(edgeThickness: number): number {
   return Math.min(Math.max(1, edgeThickness * 1.5), 3);
 }
 
+const DEFAULT_BODY_OUTLINE_STYLE: BodyOutlineStyle = { color: 0x000000, thickness: 0, dashSize: 0 };
+
 export function createGeometryGroup(
   meshes: TriangleMesh[],
   shadingMode: ShadingMode | number = "flat",
@@ -474,6 +476,7 @@ export function createGeometryGroup(
   showSmoothEdges = true,
 ): THREE.Group {
   const group = new THREE.Group();
+  const outlines = new Map<number, BodyOutlineStyle>();
   const clampedEdgeThickness = Math.max(
     Number.isFinite(edgeThickness) ? edgeThickness : 0,
     0,
@@ -486,6 +489,7 @@ export function createGeometryGroup(
 
   for (const mesh of meshes) {
     const bodyIndex = mesh.bodyIndex ?? mesh.faceIndex;
+    if (!outlines.has(bodyIndex)) outlines.set(bodyIndex, { ...DEFAULT_BODY_OUTLINE_STYLE });
 
     const material = createFaceMaterial(shadingMode, FACE_COLOR, opacity);
     const object = new THREE.Mesh(createFaceGeometry(mesh), material);
@@ -576,6 +580,7 @@ export function createGeometryGroup(
   group.userData.edgeThicknessOverrides = new Map<number, number>();
   group.userData.selectedEdgeIndices = new Set<number>();
   group.userData.edgeLineResolution = { width: 1, height: 1 };
+  group.userData.bodyOutlines = outlines;
   return group;
 }
 
@@ -911,11 +916,12 @@ export function setGeometryGroupEdgeThickness(
   );
   const overrides = group.userData.edgeThicknessOverrides as Map<number, number>;
   if (edgeIndices.length > 0) {
+    const selectedEdges = new Set(edgeIndices);
     const hiddenEdgeIndices = new Set<number>();
     group.traverse((object) => {
       if (
         object.userData.isTopologicalEdgeLine &&
-        edgeIndices.includes(object.userData.edgeIndex) &&
+        selectedEdges.has(object.userData.edgeIndex) &&
         object.userData.isBodyHidden
       ) {
         hiddenEdgeIndices.add(object.userData.edgeIndex);
@@ -930,7 +936,7 @@ export function setGeometryGroupEdgeThickness(
       if (
         !(object instanceof THREE.Mesh) ||
         !object.userData.isTopologicalEdgeLine ||
-        !edgeIndices.includes(object.userData.edgeIndex) ||
+        !selectedEdges.has(object.userData.edgeIndex) ||
         object.userData.isBodyHidden
       ) return;
       (object.material as LineMaterial).linewidth = clampedThickness;
@@ -1125,30 +1131,16 @@ export function setGeometryGroupHiddenBodies(
   });
 }
 
-const DEFAULT_BODY_OUTLINE_STYLE: BodyOutlineStyle = { color: 0x000000, thickness: 1, dashSize: 0 };
-
-export function setGeometryGroupBodyOutlines(
-  group: THREE.Group,
-  bodyIndices: readonly number[],
-  visible: boolean,
-): void {
-  const outlines = (group.userData.bodyOutlines ??= new Map<number, BodyOutlineStyle>()) as
-    Map<number, BodyOutlineStyle>;
-  const savedStyles = (group.userData.bodyOutlineStyles ??= new Map<number, BodyOutlineStyle>()) as
-    Map<number, BodyOutlineStyle>;
-  for (const bodyIndex of bodyIndices) {
-    const current = outlines.get(bodyIndex);
-    if (!visible) {
-      if (current) savedStyles.set(bodyIndex, current);
-      outlines.delete(bodyIndex);
-    } else if (!current) {
-      outlines.set(bodyIndex, { ...(savedStyles.get(bodyIndex) ?? DEFAULT_BODY_OUTLINE_STYLE) });
-    }
-  }
-}
-
 export function getGeometryGroupBodyOutlines(group: THREE.Group): number[] {
   return [...((group.userData.bodyOutlines as Map<number, BodyOutlineStyle> | undefined)?.keys() ?? [])];
+}
+
+export function getGeometryGroupBodyOutlineStyle(group: THREE.Group, bodyIndex: number): BodyOutlineStyle | undefined {
+  return (group.userData.bodyOutlines as Map<number, BodyOutlineStyle> | undefined)?.get(bodyIndex);
+}
+
+export function setGeometryGroupOutlineSelection(group: THREE.Group, bodyIndices: readonly number[]): void {
+  group.userData.selectedOutlines = new Set(bodyIndices);
 }
 
 export function setGeometryGroupBodyOutlineStyle(
@@ -1456,8 +1448,9 @@ export function createStepRenderer(
   setSelectionScope(scope: SelectionScope): void;
   setFacePickingOnly(enabled: boolean): void;
   setHiddenBodies(bodyIndices: readonly number[]): void;
-  setBodyOutlines(bodyIndices: readonly number[], visible: boolean): void;
   getBodyOutlines(): number[];
+  getBodyOutlineStyle(bodyIndex: number): BodyOutlineStyle | undefined;
+  setSelectedOutlines(bodyIndices: readonly number[]): void;
   setBodyOutlineStyle(style: Partial<BodyOutlineStyle>, bodyIndices: readonly number[]): void;
   setStyleState(style: StyleState): void;
   setBackgroundColor(color: number): void;
@@ -1733,11 +1726,14 @@ export function createStepRenderer(
     }
   };
 
-  const setBodyOutlines = (bodyIndices: readonly number[], visible: boolean) => {
-    if (geometryGroup) setGeometryGroupBodyOutlines(geometryGroup, bodyIndices, visible);
-  };
-
   const getBodyOutlines = () => geometryGroup ? getGeometryGroupBodyOutlines(geometryGroup) : [];
+
+  const getBodyOutlineStyle = (bodyIndex: number) =>
+    geometryGroup ? getGeometryGroupBodyOutlineStyle(geometryGroup, bodyIndex) : undefined;
+
+  const setSelectedOutlines = (bodyIndices: readonly number[]) => {
+    if (geometryGroup) setGeometryGroupOutlineSelection(geometryGroup, bodyIndices);
+  };
 
   const setBodyOutlineStyle = (style: Partial<BodyOutlineStyle>, bodyIndices: readonly number[]) => {
     if (geometryGroup) setGeometryGroupBodyOutlineStyle(geometryGroup, style, bodyIndices);
@@ -1850,8 +1846,9 @@ export function createStepRenderer(
     setSelectionScope,
     setFacePickingOnly,
     setHiddenBodies,
-    setBodyOutlines,
     getBodyOutlines,
+    getBodyOutlineStyle,
+    setSelectedOutlines,
     setBodyOutlineStyle,
     fitToView,
     setProjection,
