@@ -5,6 +5,7 @@ import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { BodySilhouettePass, type BodyOutlineStyle } from "./body-silhouette.ts";
+import { capturePng } from "./png.ts";
 import type { CameraProjection, StyleState, ViewState } from "@browser-step/core";
 
 export interface TriangleMesh {
@@ -1470,6 +1471,7 @@ export function createStepRenderer(
   setShadingIntensity(intensity: number, bodyIndices?: readonly number[]): void;
   setEdgeThickness(edgeThickness: number, edgeIndices?: readonly number[]): void;
   setShowSmoothEdges(showSmoothEdges: boolean): void;
+  exportPng(transparent: boolean): string;
   dispose(): void;
 } {
   const scene = new THREE.Scene();
@@ -1480,7 +1482,7 @@ export function createStepRenderer(
   let camera: THREE.PerspectiveCamera | THREE.OrthographicCamera =
     new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 100000);
   camera.position.set(1.8, 1.8, 2.4);
-  const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
+  const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true, alpha: true });
   renderer.autoClear = false;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -1544,11 +1546,15 @@ export function createStepRenderer(
     onViewChange(getCameraViewState(camera, controls.target));
   };
 
+  const render = () => {
+    renderSceneWithDepthPrepass(renderer, scene, camera, geometryGroup);
+    silhouettePass.render(renderer, camera, renderer.getPixelRatio());
+  };
+
   const draw = () => {
     controls.update();
     onViewChange(getCameraViewState(camera, controls.target));
-    renderSceneWithDepthPrepass(renderer, scene, camera, geometryGroup);
-    silhouettePass.render(renderer, camera, renderer.getPixelRatio());
+    render();
     animationFrame = window.requestAnimationFrame(draw);
   };
 
@@ -1868,6 +1874,7 @@ export function createStepRenderer(
     setFaceOpacity,
     setEdgeThickness,
     setShowSmoothEdges,
+    exportPng: (transparent) => capturePng(renderer, scene, render, transparent),
     dispose() {
       window.cancelAnimationFrame(animationFrame);
       resizeObserver.disconnect();

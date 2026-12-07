@@ -49,6 +49,16 @@ fitButton.type = "button";
 fitButton.textContent = "Fit model to view";
 fitButton.disabled = true;
 
+const transparentBackgroundControl = document.createElement("label");
+const transparentBackgroundToggle = document.createElement("input");
+transparentBackgroundToggle.type = "checkbox";
+transparentBackgroundControl.append(transparentBackgroundToggle, "Transparent PNG background");
+
+const exportPngButton = document.createElement("button");
+exportPngButton.type = "button";
+exportPngButton.textContent = "Export PNG";
+exportPngButton.disabled = true;
+
 const snapViewButton = document.createElement("button");
 snapViewButton.type = "button";
 snapViewButton.textContent = "Snap View";
@@ -236,6 +246,8 @@ controls.append(
   orbitModeControl,
   lightingControl,
   fitButton,
+  transparentBackgroundControl,
+  exportPngButton,
   snapViewButton,
   saveViewButton,
   revertViewButton,
@@ -494,6 +506,16 @@ selectionScopeControl.addEventListener("change", (event) => {
 });
 
 fitButton.addEventListener("click", renderer.fitToView);
+exportPngButton.addEventListener("click", () => {
+  try {
+    const link = document.createElement("a");
+    link.download = "step-view.png";
+    link.href = renderer.exportPng(transparentBackgroundToggle.checked);
+    link.click();
+  } catch (error) {
+    status.textContent = error instanceof Error ? error.message : "The PNG could not be exported.";
+  }
+});
 snapViewButton.addEventListener("click", () => setSnapViewMode(!snappingView));
 saveViewButton.addEventListener("click", () => view.saveBookmark("saved-view"));
 revertViewButton.addEventListener("click", () => view.restoreBookmark("saved-view"));
@@ -641,6 +663,7 @@ async function loadModel(name: string, readData: () => Promise<ArrayBuffer>): Pr
     edgeGroupSelect.disabled = false;
     updateEdgeDashControl();
     fitButton.disabled = false;
+    exportPngButton.disabled = false;
     snapViewButton.disabled = false;
     if (!hasInitialSavedView) {
       view.saveBookmark("saved-view");

@@ -35,6 +35,8 @@ bodies; hidden bodies retain their colors.
 and switches to edge selection, so their appearance can be edited together.
 The **Background color** control changes the model viewport background without
 changing the model.
+Use **Export PNG** to download the current view. Select **Transparent PNG
+background** to export without the background while preserving face opacity.
 
 ## GitHub Pages deployment
 
