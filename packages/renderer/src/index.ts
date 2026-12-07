@@ -1516,13 +1516,9 @@ export function createStepRenderer(
   const pointer = new THREE.Vector2();
   const pointerGestures = new PointerGestureTracker();
 
-  const resize = () => {
-    const width = Math.max(container.clientWidth, 1);
-    const height = Math.max(container.clientHeight, 1);
-    renderer.setSize(width, height);
+  const resizeRenderBuffers = (width: number, height: number) => {
     const drawingBufferSize = renderer.getDrawingBufferSize(new THREE.Vector2());
     silhouettePass.setSize(drawingBufferSize.x, drawingBufferSize.y);
-    aspect = width / height;
     if (geometryGroup) {
       geometryGroup.userData.edgeLineResolution = { width, height };
     }
@@ -1531,6 +1527,14 @@ export function createStepRenderer(
         (object.material as LineMaterial).resolution.set(width, height);
       }
     });
+  };
+
+  const resize = () => {
+    const width = Math.max(container.clientWidth, 1);
+    const height = Math.max(container.clientHeight, 1);
+    renderer.setSize(width, height);
+    resizeRenderBuffers(width, height);
+    aspect = width / height;
     if (camera instanceof THREE.PerspectiveCamera) {
       camera.aspect = aspect;
     } else if (camera instanceof THREE.OrthographicCamera) {
@@ -1877,7 +1881,7 @@ export function createStepRenderer(
     setFaceOpacity,
     setEdgeThickness,
     setShowSmoothEdges,
-    exportPng: (transparent) => capturePng(renderer, scene, render, transparent),
+    exportPng: (transparent) => capturePng(renderer, scene, render, resizeRenderBuffers, transparent),
     dispose() {
       window.cancelAnimationFrame(animationFrame);
       resizeObserver.disconnect();

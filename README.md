@@ -37,6 +37,8 @@ The **Background color** control changes the model viewport background without
 changing the model.
 Use **Export PNG** to download the current view. Select **Transparent PNG
 background** to export without the background while preserving face opacity.
+Exports preserve the viewport aspect ratio and target 4096 pixels on the longer
+edge, subject to the graphics device's maximum supported size.
 
 ## GitHub Pages deployment
 
