@@ -3,7 +3,7 @@ import * as THREE from "three";
 export function capturePng(
   renderer: Pick<THREE.WebGLRenderer, "domElement" | "getClearColor" | "getClearAlpha" | "setClearColor">,
   scene: THREE.Scene,
-  render: () => void,
+  render: (transparent: boolean) => void,
   transparent: boolean,
 ): string {
   const background = scene.background;
@@ -14,11 +14,11 @@ export function capturePng(
       scene.background = null;
       renderer.setClearColor(0x000000, 0);
     }
-    render();
+    render(transparent);
     return renderer.domElement.toDataURL("image/png");
   } finally {
     scene.background = background;
     renderer.setClearColor(clearColor, clearAlpha);
-    render();
+    render(false);
   }
 }

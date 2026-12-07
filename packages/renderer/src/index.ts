@@ -1378,6 +1378,7 @@ export function renderSceneWithDepthPrepass(
   scene: THREE.Scene,
   camera: THREE.Camera,
   geometryGroup?: THREE.Group,
+  clearPrepassDepth = false,
 ): void {
   renderer.clear(true, true, true);
 
@@ -1428,6 +1429,8 @@ export function renderSceneWithDepthPrepass(
     }
   }
 
+  // A colored scene background clears depth on each render; match that for PNGs without one.
+  if (clearPrepassDepth) renderer.clear(false, true, false);
   renderer.render(scene, camera);
 }
 
@@ -1546,8 +1549,8 @@ export function createStepRenderer(
     onViewChange(getCameraViewState(camera, controls.target));
   };
 
-  const render = () => {
-    renderSceneWithDepthPrepass(renderer, scene, camera, geometryGroup);
+  const render = (transparent = false) => {
+    renderSceneWithDepthPrepass(renderer, scene, camera, geometryGroup, transparent);
     silhouettePass.render(renderer, camera, renderer.getPixelRatio());
   };
 
