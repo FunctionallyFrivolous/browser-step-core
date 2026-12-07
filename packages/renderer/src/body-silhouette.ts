@@ -325,7 +325,7 @@ export class BodySilhouettePass {
     });
   }
 
-  render(renderer: THREE.WebGLRenderer, camera: THREE.Camera, pixelRatio: number, lineScale = 1): void {
+  render(renderer: THREE.WebGLRenderer, camera: THREE.Camera, pixelRatio: number, lineScale = 1, outputScale = 1): void {
     const group = this.group;
     if (!group?.visible) return;
     const selectedBodies = group.userData.selectedBodies as Set<number> | undefined;
@@ -418,7 +418,7 @@ export class BodySilhouettePass {
           renderer.readRenderTargetPixels(
             this.contourTarget, x, y, width, height, pixels,
           );
-          this.createLines(bodyIndex, style, pixels, pixelRatio, lineScale, ownerIds.get(bodyIndex)!, bounds);
+          this.createLines(bodyIndex, style, pixels, pixelRatio, lineScale, ownerIds.get(bodyIndex)!, bounds, false, outputScale);
           uniforms.useDepth.value = 2;
           this.drawBody(renderer, camera, bodyIndex, true, this.contourTarget);
           const silhouettePixels = new Uint8Array(width * height * 4);
@@ -528,6 +528,7 @@ export class BodySilhouettePass {
     ownerId: THREE.Vector3,
     bounds: { x: number; y: number; width: number; height: number },
     silhouette = false,
+    outputScale = 1,
   ): void {
     const { positions, distances } = traceOutlineContours(
       pixels, bounds.width, bounds.height, pixelRatio, bounds.x, bounds.y,
@@ -553,7 +554,7 @@ export class BodySilhouettePass {
       if (silhouette) return;
       shader.uniforms.ownerMask = { value: this.ownerTarget.texture };
       shader.uniforms.outlineOwner = { value: ownerId };
-      shader.uniforms.outlineSize = { value: new THREE.Vector2(this.target.width, this.target.height) };
+      shader.uniforms.outlineSize = { value: new THREE.Vector2(this.target.width * outputScale, this.target.height * outputScale) };
       shader.fragmentShader = shader.fragmentShader.replace(
         "void main() {",
         `uniform sampler2D ownerMask;

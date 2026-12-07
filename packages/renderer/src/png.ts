@@ -1,6 +1,12 @@
 import * as THREE from "three";
 
 const PNG_LONG_EDGE = 4096;
+// Outline masks use several render targets and CPU readbacks per body.
+const PNG_OUTLINE_LONG_EDGE = 1024;
+
+export function pngOutlineScale(width: number, height: number): number {
+  return Math.min(1, PNG_OUTLINE_LONG_EDGE / Math.max(width, height));
+}
 
 export function capturePng(
   renderer: Pick<THREE.WebGLRenderer,
@@ -8,7 +14,7 @@ export function capturePng(
     "getSize" | "setSize" | "getPixelRatio" | "setPixelRatio" | "getContext">,
   scene: THREE.Scene,
   render: (transparent: boolean, lineScale: number) => void,
-  resize: (width: number, height: number) => void,
+  resize: (width: number, height: number, exporting: boolean) => void,
   transparent: boolean,
 ): string {
   const background = scene.background;
@@ -29,7 +35,7 @@ export function capturePng(
   try {
     renderer.setPixelRatio(exportPixelRatio);
     renderer.setSize(size.x, size.y, false);
-    resize(size.x, size.y);
+    resize(size.x, size.y, true);
     if (transparent) {
       scene.background = null;
       renderer.setClearColor(0x000000, 0);
@@ -43,7 +49,7 @@ export function capturePng(
     renderer.setClearColor(clearColor, clearAlpha);
     renderer.setPixelRatio(pixelRatio);
     renderer.setSize(size.x, size.y, false);
-    resize(size.x, size.y);
+    resize(size.x, size.y, false);
     render(false, 1);
   }
 }

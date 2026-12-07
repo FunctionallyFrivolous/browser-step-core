@@ -3,7 +3,7 @@ import { test } from "node:test";
 import * as THREE from "three";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
-import { capturePng } from "../src/png.ts";
+import { capturePng, pngOutlineScale } from "../src/png.ts";
 import { renderSceneWithDepthPrepass } from "../src/index.ts";
 import { BodySilhouettePass } from "../src/body-silhouette.ts";
 
@@ -53,14 +53,14 @@ for (const transparent of [false, true]) {
       renderer.getClearAlpha(), transparentPass, renderer.getPixelRatio(), lineScale,
     ]);
 
-    assert.equal(capturePng(renderer, scene, render, (width, height) => {
-      sizes.push([width, height, renderer.getPixelRatio()]);
+    assert.equal(capturePng(renderer, scene, render, (width, height, exporting) => {
+      sizes.push([width, height, renderer.getPixelRatio(), exporting]);
     }, transparent), "data:image/png;base64,test");
     assert.deepEqual(draws, [
       transparent ? [null, 0, 0, true, 5.12, 5.12 / 1.5] : [background, 0xabcdef, 0.7, false, 5.12, 5.12 / 1.5],
       [background, 0xabcdef, 0.7, false, 1.5, 1],
     ]);
-    assert.deepEqual(sizes, [[800, 600, 5.12], [800, 600, 1.5]]);
+    assert.deepEqual(sizes, [[800, 600, 5.12, true], [800, 600, 1.5, false]]);
     assert.deepEqual(renderer.getSize(new THREE.Vector2()).toArray(), [800, 600]);
   });
 }
@@ -78,6 +78,16 @@ test("export resolution depends on aspect ratio, not viewport size or device pix
     }, false);
     assert.deepEqual(sizes[0], expected);
     assert.deepEqual(sizes[1], [width * ratio, height * ratio]);
+  }
+});
+
+test("bounds export outline targets without changing smaller targets", () => {
+  for (const [width, height, scale] of [
+    [4096, 3072, 0.25], [2048, 4096, 0.25], [1024, 512, 1], [800, 600, 1],
+  ]) {
+    assert.equal(pngOutlineScale(width, height), scale);
+    assert.ok(width * scale <= 1024);
+    assert.ok(height * scale <= 1024);
   }
 });
 
@@ -116,12 +126,12 @@ test("restores the view when PNG encoding fails", () => {
   const renderer = createRenderer(800, 600, 1.5);
   renderer.domElement.toDataURL = () => { throw new Error("encoding failed"); };
   const sizes = [];
-  assert.throws(() => capturePng(renderer, scene, () => draws++, (w, h) => sizes.push([w, h]), true), /encoding failed/);
+  assert.throws(() => capturePng(renderer, scene, () => draws++, (w, h, exporting) => sizes.push([w, h, exporting]), true), /encoding failed/);
   assert.equal(scene.background, background);
   assert.equal(renderer.getClearAlpha(), 0.7);
   assert.equal(renderer.getPixelRatio(), 1.5);
   assert.deepEqual(renderer.getSize(new THREE.Vector2()).toArray(), [800, 600]);
-  assert.deepEqual(sizes, [[800, 600], [800, 600]]);
+  assert.deepEqual(sizes, [[800, 600, true], [800, 600, false]]);
   assert.equal(draws, 2);
 });
 
@@ -147,6 +157,19 @@ test("outline widths retain their live-view cap when export pixels are scaled", 
   assert.equal(pass.lines.get(1).material.linewidth, 3);
   assert.equal(pass.lines.get(2).material.linewidth, 3);
   assert.equal(pass.lines.get(2).material.dashSize, 2);
+  pass.dispose();
+});
+
+test("outline owner mask uses output dimensions when rendered at a higher resolution", () => {
+  const pass = new BodySilhouettePass();
+  pass.setSize(1024, 768);
+  const pixels = new Uint8Array(16);
+  pixels[0] = 255;
+  pass.createLines(1, { color: 0, thickness: 1, dashSize: 0 }, pixels,
+    1.28, 1.28, new THREE.Vector3(), { x: 0, y: 0, width: 2, height: 2 }, false, 4);
+  const shader = { uniforms: {}, fragmentShader: "void main() {" };
+  pass.lines.get(1).material.onBeforeCompile(shader);
+  assert.deepEqual(shader.uniforms.outlineSize.value.toArray(), [4096, 3072]);
   pass.dispose();
 });
 

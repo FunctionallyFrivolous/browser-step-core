@@ -5,7 +5,7 @@ import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { BodySilhouettePass, type BodyOutlineStyle } from "./body-silhouette.ts";
-import { capturePng } from "./png.ts";
+import { capturePng, pngOutlineScale } from "./png.ts";
 import type { CameraProjection, StyleState, ViewState } from "@browser-step/core";
 
 export interface TriangleMesh {
@@ -1516,9 +1516,14 @@ export function createStepRenderer(
   const pointer = new THREE.Vector2();
   const pointerGestures = new PointerGestureTracker();
 
-  const resizeRenderBuffers = (width: number, height: number) => {
+  let outlineScale = 1;
+  const resizeRenderBuffers = (width: number, height: number, exporting = false) => {
     const drawingBufferSize = renderer.getDrawingBufferSize(new THREE.Vector2());
-    silhouettePass.setSize(drawingBufferSize.x, drawingBufferSize.y);
+    outlineScale = exporting ? pngOutlineScale(drawingBufferSize.x, drawingBufferSize.y) : 1;
+    silhouettePass.setSize(
+      Math.max(1, Math.round(drawingBufferSize.x * outlineScale)),
+      Math.max(1, Math.round(drawingBufferSize.y * outlineScale)),
+    );
     if (geometryGroup) {
       geometryGroup.userData.edgeLineResolution = { width, height };
     }
@@ -1555,7 +1560,7 @@ export function createStepRenderer(
 
   const render = (transparent = false, lineScale = 1) => {
     renderSceneWithDepthPrepass(renderer, scene, camera, geometryGroup, transparent);
-    silhouettePass.render(renderer, camera, renderer.getPixelRatio(), lineScale);
+    silhouettePass.render(renderer, camera, renderer.getPixelRatio() * outlineScale, lineScale * outlineScale, 1 / outlineScale);
   };
 
   const draw = () => {
