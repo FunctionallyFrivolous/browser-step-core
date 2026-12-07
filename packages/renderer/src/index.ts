@@ -1553,9 +1553,9 @@ export function createStepRenderer(
     onViewChange(getCameraViewState(camera, controls.target));
   };
 
-  const render = (transparent = false) => {
+  const render = (transparent = false, lineScale = 1) => {
     renderSceneWithDepthPrepass(renderer, scene, camera, geometryGroup, transparent);
-    silhouettePass.render(renderer, camera, renderer.getPixelRatio());
+    silhouettePass.render(renderer, camera, renderer.getPixelRatio(), lineScale);
   };
 
   const draw = () => {

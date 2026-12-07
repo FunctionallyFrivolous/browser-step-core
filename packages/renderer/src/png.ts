@@ -1,14 +1,13 @@
 import * as THREE from "three";
 
 const PNG_LONG_EDGE = 4096;
-const PNG_PIXEL_RATIO = 2;
 
 export function capturePng(
   renderer: Pick<THREE.WebGLRenderer,
     "domElement" | "getClearColor" | "getClearAlpha" | "setClearColor" |
     "getSize" | "setSize" | "getPixelRatio" | "setPixelRatio" | "getContext">,
   scene: THREE.Scene,
-  render: (transparent: boolean) => void,
+  render: (transparent: boolean, lineScale: number) => void,
   resize: (width: number, height: number) => void,
   transparent: boolean,
 ): string {
@@ -26,18 +25,16 @@ export function capturePng(
     viewportLimit[0],
     viewportLimit[1],
   );
-  const scale = longEdge / (PNG_PIXEL_RATIO * Math.max(size.x, size.y));
-  const width = Math.max(0.5, size.x * scale);
-  const height = Math.max(0.5, size.y * scale);
+  const exportPixelRatio = longEdge / Math.max(size.x, size.y);
   try {
-    renderer.setPixelRatio(PNG_PIXEL_RATIO);
-    renderer.setSize(width, height, false);
-    resize(width, height);
+    renderer.setPixelRatio(exportPixelRatio);
+    renderer.setSize(size.x, size.y, false);
+    resize(size.x, size.y);
     if (transparent) {
       scene.background = null;
       renderer.setClearColor(0x000000, 0);
     }
-    render(transparent);
+    render(transparent, exportPixelRatio / pixelRatio);
     const png = renderer.domElement.toDataURL("image/png");
     if (png === "data:,") throw new Error("The PNG could not be encoded.");
     return png;
@@ -47,6 +44,6 @@ export function capturePng(
     renderer.setPixelRatio(pixelRatio);
     renderer.setSize(size.x, size.y, false);
     resize(size.x, size.y);
-    render(false);
+    render(false, 1);
   }
 }

@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three";
+import { LineMaterial } from "three/addons/lines/LineMaterial.js";
+import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { capturePng } from "../src/png.ts";
 import { renderSceneWithDepthPrepass } from "../src/index.ts";
+import { BodySilhouettePass } from "../src/body-silhouette.ts";
 
 function createRenderer(width = 800, height = 600, pixelRatio = 1, limit = 8192) {
   let clearColor = new THREE.Color(0xabcdef);
@@ -32,6 +35,7 @@ function createRenderer(width = 800, height = 600, pixelRatio = 1, limit = 8192)
     },
     getPixelRatio: () => pixelRatio,
     setPixelRatio: (value) => { pixelRatio = value; },
+    getViewport: (target) => target.set(0, 0, width, height),
     getContext: () => gl,
   };
 }
@@ -44,19 +48,19 @@ for (const transparent of [false, true]) {
     const draws = [];
     const sizes = [];
     const renderer = createRenderer(800, 600, 1.5);
-    const render = (transparentPass) => draws.push([
+    const render = (transparentPass, lineScale) => draws.push([
       scene.background, renderer.getClearColor(new THREE.Color()).getHex(),
-      renderer.getClearAlpha(), transparentPass, renderer.getPixelRatio(),
+      renderer.getClearAlpha(), transparentPass, renderer.getPixelRatio(), lineScale,
     ]);
 
     assert.equal(capturePng(renderer, scene, render, (width, height) => {
       sizes.push([width, height, renderer.getPixelRatio()]);
     }, transparent), "data:image/png;base64,test");
     assert.deepEqual(draws, [
-      transparent ? [null, 0, 0, true, 2] : [background, 0xabcdef, 0.7, false, 2],
-      [background, 0xabcdef, 0.7, false, 1.5],
+      transparent ? [null, 0, 0, true, 5.12, 5.12 / 1.5] : [background, 0xabcdef, 0.7, false, 5.12, 5.12 / 1.5],
+      [background, 0xabcdef, 0.7, false, 1.5, 1],
     ]);
-    assert.deepEqual(sizes, [[2048, 1536, 2], [800, 600, 1.5]]);
+    assert.deepEqual(sizes, [[800, 600, 5.12], [800, 600, 1.5]]);
     assert.deepEqual(renderer.getSize(new THREE.Vector2()).toArray(), [800, 600]);
   });
 }
@@ -77,11 +81,31 @@ test("export resolution depends on aspect ratio, not viewport size or device pix
   }
 });
 
+test("exported edge and highlight widths remain proportional to the viewport", () => {
+  for (const [width, height, ratio] of [[800, 600, 1], [400, 800, 2], [3000, 2000, 1.5]]) {
+    const renderer = createRenderer(width, height, ratio);
+    for (const linewidth of [1, 3]) {
+      const line = new LineSegments2(undefined, new LineMaterial({ linewidth }));
+      const widths = [];
+      capturePng(renderer, new THREE.Scene(), () => {
+        line.onBeforeRender(renderer);
+        widths.push(line.material.linewidth / line.material.resolution.y);
+      }, () => {}, false);
+      assert.equal(widths[0], linewidth / height);
+      assert.equal(widths[1], widths[0]);
+      line.geometry.dispose();
+      line.material.dispose();
+    }
+  }
+});
+
 test("limits export dimensions to graphics capabilities", () => {
   const renderer = createRenderer(800, 600, 1, 2048);
   const sizes = [];
-  capturePng(renderer, new THREE.Scene(), () => {}, (w, h) => sizes.push([w, h]), false);
-  assert.deepEqual(sizes, [[1024, 768], [800, 600]]);
+  capturePng(renderer, new THREE.Scene(), () => {}, (w, h) => {
+    sizes.push([w * renderer.getPixelRatio(), h * renderer.getPixelRatio()]);
+  }, false);
+  assert.deepEqual(sizes, [[2048, 1536], [800, 600]]);
 });
 
 test("restores the view when PNG encoding fails", () => {
@@ -97,7 +121,7 @@ test("restores the view when PNG encoding fails", () => {
   assert.equal(renderer.getClearAlpha(), 0.7);
   assert.equal(renderer.getPixelRatio(), 1.5);
   assert.deepEqual(renderer.getSize(new THREE.Vector2()).toArray(), [800, 600]);
-  assert.deepEqual(sizes, [[2048, 1536], [800, 600]]);
+  assert.deepEqual(sizes, [[800, 600], [800, 600]]);
   assert.equal(draws, 2);
 });
 
@@ -110,6 +134,42 @@ test("reports an empty canvas encoding and restores the view", () => {
   );
   assert.deepEqual(renderer.getSize(new THREE.Vector2()).toArray(), [800, 600]);
   assert.equal(renderer.getPixelRatio(), 1);
+});
+
+test("outline widths retain their live-view cap when export pixels are scaled", () => {
+  const pass = new BodySilhouettePass();
+  const pixels = new Uint8Array(16);
+  pixels[0] = 255;
+  const style = { color: 0, thickness: 4, dashSize: 2 };
+  const bounds = { x: 0, y: 0, width: 2, height: 2 };
+  pass.createLines(1, style, pixels, 2, 1, new THREE.Vector3(), bounds);
+  pass.createLines(2, style, pixels, 8, 4, new THREE.Vector3(), bounds);
+  assert.equal(pass.lines.get(1).material.linewidth, 3);
+  assert.equal(pass.lines.get(2).material.linewidth, 3);
+  assert.equal(pass.lines.get(2).material.dashSize, 2);
+  pass.dispose();
+});
+
+test("selection halo sampling scales and returns to live-view sampling", () => {
+  const pass = new BodySilhouettePass();
+  const group = new THREE.Group();
+  group.userData.selectedBodies = new Set([0]);
+  group.userData.edgeThickness = 2;
+  pass.setGroup(group);
+  const renderer = {
+    getRenderTarget: () => null,
+    setRenderTarget: () => {},
+    getClearColor: (value) => value,
+    getClearAlpha: () => 1,
+    setClearColor: () => {},
+  };
+  pass.render(renderer, new THREE.OrthographicCamera(), 8, 4);
+  assert.equal(pass.overlayMaterial.uniforms.radius.value, 24);
+  assert.equal(pass.overlayMaterial.uniforms.sampleScale.value, 4);
+  pass.render(renderer, new THREE.OrthographicCamera(), 2);
+  assert.equal(pass.overlayMaterial.uniforms.radius.value, 6);
+  assert.equal(pass.overlayMaterial.uniforms.sampleScale.value, 1);
+  pass.dispose();
 });
 
 test("clears the depth prepass for transparent capture before rendering faces and edges", () => {

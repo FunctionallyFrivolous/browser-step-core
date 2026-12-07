@@ -94,6 +94,7 @@ export class BodySilhouettePass {
       mask: { value: this.target.texture },
       texel: { value: new THREE.Vector2(1, 1) },
       radius: { value: 1 },
+      sampleScale: { value: 1 },
       bodyDepth: { value: this.target.depthTexture },
       sceneDepth: { value: this.ownerTarget.depthTexture },
       useDepth: { value: 0 },
@@ -112,6 +113,7 @@ export class BodySilhouettePass {
       uniform sampler2D mask;
       uniform vec2 texel;
       uniform float radius;
+      uniform float sampleScale;
       uniform sampler2D bodyDepth;
       uniform sampler2D sceneDepth;
       uniform float useDepth;
@@ -176,7 +178,7 @@ export class BodySilhouettePass {
         } else {
           for (int x = -6; x <= 6; x++) {
             for (int y = -6; y <= 6; y++) {
-              vec2 offset = vec2(float(x), float(y));
+              vec2 offset = vec2(float(x), float(y)) * sampleScale;
               float dist = length(offset);
               if (dist <= radius && dist < nearest && isInside(vUv + offset * texel)) {
                 nearest = dist;
@@ -263,6 +265,7 @@ export class BodySilhouettePass {
           bodyDepth: { value: this.target.depthTexture },
           silhouette: { value: null },
           texel: this.overlayMaterial.uniforms.texel,
+          sampleScale: this.overlayMaterial.uniforms.sampleScale,
           opacity: { value: 1 },
         },
         vertexShader: `
@@ -277,6 +280,7 @@ export class BodySilhouettePass {
           uniform sampler2D bodyDepth;
           uniform sampler2D silhouette;
           uniform vec2 texel;
+          uniform float sampleScale;
           uniform float opacity;
           #include <logdepthbuf_pars_fragment>
           void main() {
@@ -289,7 +293,7 @@ export class BodySilhouettePass {
               for (int y = -4; y <= 4; y++) {
                 vec2 offset = vec2(float(x), float(y));
                 float distance = dot(offset, offset);
-                float sampleDepth = texture2D(bodyDepth, uv + offset * texel).r;
+                float sampleDepth = texture2D(bodyDepth, uv + offset * texel * sampleScale).r;
                 if (sampleDepth < 1.0 && distance < nearest) {
                   depth = sampleDepth;
                   nearest = distance;
@@ -321,7 +325,7 @@ export class BodySilhouettePass {
     });
   }
 
-  render(renderer: THREE.WebGLRenderer, camera: THREE.Camera, pixelRatio: number): void {
+  render(renderer: THREE.WebGLRenderer, camera: THREE.Camera, pixelRatio: number, lineScale = 1): void {
     const group = this.group;
     if (!group?.visible) return;
     const selectedBodies = group.userData.selectedBodies as Set<number> | undefined;
@@ -347,6 +351,7 @@ export class BodySilhouettePass {
     const previousColor = renderer.getClearColor(new THREE.Color());
     const previousAlpha = renderer.getClearAlpha();
     const uniforms = this.overlayMaterial.uniforms;
+    uniforms.sampleScale.value = lineScale;
     const projection = camera.projectionMatrix.elements;
     uniforms.depthProjection.value.set(
       projection[10], projection[14],
@@ -360,7 +365,7 @@ export class BodySilhouettePass {
       this.lineCamera.top = this.target.height / pixelRatio;
       this.lineCamera.updateProjectionMatrix();
       const key = outlinedBodies.length === 0 ? "" : JSON.stringify([
-        this.target.width, this.target.height, pixelRatio,
+        this.target.width, this.target.height, pixelRatio, lineScale,
         camera.projectionMatrix.elements, camera.matrixWorldInverse.elements,
         outlinedBodies,
         [...this.bodies].map(([index, body]) => [
@@ -413,12 +418,12 @@ export class BodySilhouettePass {
           renderer.readRenderTargetPixels(
             this.contourTarget, x, y, width, height, pixels,
           );
-          this.createLines(bodyIndex, style, pixels, pixelRatio, ownerIds.get(bodyIndex)!, bounds);
+          this.createLines(bodyIndex, style, pixels, pixelRatio, lineScale, ownerIds.get(bodyIndex)!, bounds);
           uniforms.useDepth.value = 2;
           this.drawBody(renderer, camera, bodyIndex, true, this.contourTarget);
           const silhouettePixels = new Uint8Array(width * height * 4);
           renderer.readRenderTargetPixels(this.contourTarget, x, y, width, height, silhouettePixels);
-          this.createLines(bodyIndex, style, silhouettePixels, pixelRatio, ownerIds.get(bodyIndex)!, bounds, true);
+          this.createLines(bodyIndex, style, silhouettePixels, pixelRatio, lineScale, ownerIds.get(bodyIndex)!, bounds, true);
           uniforms.useDepth.value = 1;
         }
         this.outlineKey = key;
@@ -519,6 +524,7 @@ export class BodySilhouettePass {
     style: BodyOutlineStyle,
     pixels: Uint8Array,
     pixelRatio: number,
+    lineScale: number,
     ownerId: THREE.Vector3,
     bounds: { x: number; y: number; width: number; height: number },
     silhouette = false,
@@ -533,7 +539,7 @@ export class BodySilhouettePass {
     geometry.setAttribute("instanceDistanceEnd", new THREE.InterleavedBufferAttribute(distanceBuffer, 1, 1));
     const material = new LineMaterial({
       color: style.color,
-      linewidth: Math.min(style.thickness * 1.5 * pixelRatio, MAX_OUTLINE_RADIUS) / pixelRatio,
+      linewidth: Math.min(style.thickness * 1.5 * pixelRatio, MAX_OUTLINE_RADIUS * lineScale) / pixelRatio,
       dashed: style.dashSize > 0,
       dashSize: style.dashSize,
       gapSize: style.dashSize,
