@@ -5,6 +5,7 @@ import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { BodySilhouettePass, type BodyOutlineStyle } from "./body-silhouette.ts";
+import { capturePng, pngOutlineScale } from "./png.ts";
 import type { CameraProjection, StyleState, ViewState } from "@browser-step/core";
 
 export interface TriangleMesh {
@@ -1377,6 +1378,7 @@ export function renderSceneWithDepthPrepass(
   scene: THREE.Scene,
   camera: THREE.Camera,
   geometryGroup?: THREE.Group,
+  clearPrepassDepth = false,
 ): void {
   renderer.clear(true, true, true);
 
@@ -1427,6 +1429,8 @@ export function renderSceneWithDepthPrepass(
     }
   }
 
+  // A colored scene background clears depth on each render; match that for PNGs without one.
+  if (clearPrepassDepth) renderer.clear(false, true, false);
   renderer.render(scene, camera);
 }
 
@@ -1470,6 +1474,7 @@ export function createStepRenderer(
   setShadingIntensity(intensity: number, bodyIndices?: readonly number[]): void;
   setEdgeThickness(edgeThickness: number, edgeIndices?: readonly number[]): void;
   setShowSmoothEdges(showSmoothEdges: boolean): void;
+  exportPng(transparent: boolean): string;
   dispose(): void;
 } {
   const scene = new THREE.Scene();
@@ -1480,7 +1485,7 @@ export function createStepRenderer(
   let camera: THREE.PerspectiveCamera | THREE.OrthographicCamera =
     new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 100000);
   camera.position.set(1.8, 1.8, 2.4);
-  const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
+  const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true, alpha: true });
   renderer.autoClear = false;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -1511,13 +1516,14 @@ export function createStepRenderer(
   const pointer = new THREE.Vector2();
   const pointerGestures = new PointerGestureTracker();
 
-  const resize = () => {
-    const width = Math.max(container.clientWidth, 1);
-    const height = Math.max(container.clientHeight, 1);
-    renderer.setSize(width, height);
+  let outlineScale = 1;
+  const resizeRenderBuffers = (width: number, height: number, exporting = false) => {
     const drawingBufferSize = renderer.getDrawingBufferSize(new THREE.Vector2());
-    silhouettePass.setSize(drawingBufferSize.x, drawingBufferSize.y);
-    aspect = width / height;
+    outlineScale = exporting ? pngOutlineScale(drawingBufferSize.x, drawingBufferSize.y) : 1;
+    silhouettePass.setSize(
+      Math.max(1, Math.round(drawingBufferSize.x * outlineScale)),
+      Math.max(1, Math.round(drawingBufferSize.y * outlineScale)),
+    );
     if (geometryGroup) {
       geometryGroup.userData.edgeLineResolution = { width, height };
     }
@@ -1526,6 +1532,14 @@ export function createStepRenderer(
         (object.material as LineMaterial).resolution.set(width, height);
       }
     });
+  };
+
+  const resize = () => {
+    const width = Math.max(container.clientWidth, 1);
+    const height = Math.max(container.clientHeight, 1);
+    renderer.setSize(width, height);
+    resizeRenderBuffers(width, height);
+    aspect = width / height;
     if (camera instanceof THREE.PerspectiveCamera) {
       camera.aspect = aspect;
     } else if (camera instanceof THREE.OrthographicCamera) {
@@ -1544,11 +1558,15 @@ export function createStepRenderer(
     onViewChange(getCameraViewState(camera, controls.target));
   };
 
+  const render = (transparent = false, lineScale = 1) => {
+    renderSceneWithDepthPrepass(renderer, scene, camera, geometryGroup, transparent);
+    silhouettePass.render(renderer, camera, renderer.getPixelRatio() * outlineScale, lineScale * outlineScale, 1 / outlineScale);
+  };
+
   const draw = () => {
     controls.update();
     onViewChange(getCameraViewState(camera, controls.target));
-    renderSceneWithDepthPrepass(renderer, scene, camera, geometryGroup);
-    silhouettePass.render(renderer, camera, renderer.getPixelRatio());
+    render();
     animationFrame = window.requestAnimationFrame(draw);
   };
 
@@ -1868,6 +1886,7 @@ export function createStepRenderer(
     setFaceOpacity,
     setEdgeThickness,
     setShowSmoothEdges,
+    exportPng: (transparent) => capturePng(renderer, scene, render, resizeRenderBuffers, transparent),
     dispose() {
       window.cancelAnimationFrame(animationFrame);
       resizeObserver.disconnect();
