@@ -1960,7 +1960,8 @@ test("self-occlusion boundaries become styled lines while selection keeps its ma
   assert.equal(lines[0].material.linewidth, 3);
   assert.equal(lines[0].material.dashed, true);
   assert.equal(lines[0].material.dashSize, 3);
-  assert.deepEqual(Array.from(lines[0].geometry.attributes.instanceDistanceStart.data.array), [0, 0.5, 0.5, 1]);
+  assert.ok(Array.from(lines[0].geometry.attributes.instanceDistanceStart.data.array)
+    .every((distance, index) => Math.abs(distance - [0, 0.02, 0.02, 0.04][index]) < 1e-6));
   pass.render(renderer, camera, 2);
   assert.equal(readCount, 2);
   assert.equal(lines.length, 2);
@@ -2020,6 +2021,82 @@ test("self-occlusion boundaries become styled lines while selection keeps its ma
   pass.render(renderer, camera, 2);
   assert.equal(lines.at(-1).material.color.getHex(), 0x00ff00);
   assert.equal(lines.at(-1).material.linewidth, 3);
+  pass.dispose();
+  disposeGroup(group);
+});
+
+test("outline dash distances use model units for both contour passes", () => {
+  const group = createGeometryGroup([
+    { faceIndex: 0, bodyIndex: 1, positions: new Float32Array([-1, -1, 0, 1, -1, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) },
+  ]);
+  setGeometryGroupBodyOutlineStyle(group, { thickness: 1, dashSize: 1 }, [1]);
+  const pass = new BodySilhouettePass();
+  pass.setGroup(group);
+  let target = null;
+  let encodedDepth = () => 0;
+  let diagonal = false;
+  const renderer = {
+    getRenderTarget: () => target,
+    setRenderTarget: (value) => { target = value; },
+    getClearColor: (value) => value,
+    getClearAlpha: () => 1,
+    setClearColor: () => {},
+    clear: () => {},
+    readRenderTargetPixels: (target, x, y, width, height, pixels) => {
+      for (let row = 2; row < 12; row++) {
+        const offset = (row * width + (diagonal ? row : 2)) * 4;
+        pixels[offset] = 255;
+        const depth = encodedDepth(row);
+        pixels[offset + 2] = depth >> 8;
+        pixels[offset + 3] = depth & 255;
+        if (diagonal) {
+          pixels[offset + 5] = 255;
+          pixels[offset + 6] = depth >> 8;
+          pixels[offset + 7] = depth & 255;
+        }
+      }
+    },
+    render: (scene) => {
+      const material = scene.children[0]?.material;
+      if (material?.uniforms?.useDepth?.value > 0) assert.equal(material.blending, THREE.NoBlending);
+    },
+  };
+  for (const [camera, size, pixelRatio, expected] of [
+    [new THREE.OrthographicCamera(-5, 5, 5, -5, 0.1, 100), 100, 1, 1],
+    [new THREE.OrthographicCamera(-5, 5, 5, -5, 0.1, 100), 200, 2, 0.5],
+    [new THREE.PerspectiveCamera(90, 1, 0.1, 100), 100, 1, 2],
+  ]) {
+    camera.position.z = 10;
+    camera.updateMatrixWorld();
+    encodedDepth = () => Math.round(65535 * (camera.isPerspectiveCamera
+      ? Math.log(10 / camera.near) / Math.log(camera.far / camera.near)
+      : Math.log1p(10 - camera.near) / Math.log1p(camera.far - camera.near)));
+    pass.setSize(size, size);
+    pass.render(renderer, camera, pixelRatio);
+    for (const line of [pass.lines.get(1), pass.silhouetteLines.get(1)]) {
+      assert.equal(line.material.dashSize, 1);
+      assert.equal(line.material.gapSize, 1);
+      const distances = line.geometry.attributes.instanceDistanceStart.data.array;
+      assert.ok(Math.abs(distances.at(-1) - expected) < 0.001);
+    }
+  }
+  const camera = new THREE.OrthographicCamera(-5, 5, 5, -5, 0.01, 100000);
+  camera.position.z = 10;
+  camera.updateMatrixWorld();
+  encodedDepth = (row) => Math.round(65535 * Math.log1p(10 + (row - 2) * 0.1 - camera.near) /
+    Math.log1p(camera.far - camera.near));
+  pass.setSize(100, 100);
+  pass.render(renderer, camera, 1);
+  let distances = pass.lines.get(1).geometry.attributes.instanceDistanceStart.data.array;
+  assert.ok(Math.abs(distances.at(-1) - (0.1 + 9 * Math.SQRT2 * 0.1)) < 0.02);
+
+  encodedDepth = () => Math.round(65535 * Math.log1p(10 - camera.near) / Math.log1p(camera.far - camera.near));
+  diagonal = true;
+  pass.setSize(100, 100);
+  pass.render(renderer, camera, 1);
+  distances = pass.lines.get(1).geometry.attributes.instanceDistanceStart.data.array;
+  assert.ok(Math.abs(distances.at(-1) - Math.SQRT2) < 0.04);
+  assert.equal(pass.overlayMaterial.blending, THREE.NormalBlending);
   pass.dispose();
   disposeGroup(group);
 });

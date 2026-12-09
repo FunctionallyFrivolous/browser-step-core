@@ -100,6 +100,7 @@ export class BodySilhouettePass {
       useDepth: { value: 0 },
       depthProjection: { value: new THREE.Vector4() },
       logDepthFar: { value: 0 },
+      dashDepthRange: { value: new THREE.Vector2(0.1, 1000) },
       color: { value: new THREE.Color(1, 0, 0) },
     },
     vertexShader: `
@@ -119,6 +120,7 @@ export class BodySilhouettePass {
       uniform float useDepth;
       uniform vec4 depthProjection;
       uniform float logDepthFar;
+      uniform vec2 dashDepthRange;
       uniform vec3 color;
       varying vec2 vUv;
       bool isInside(vec2 uv) {
@@ -169,7 +171,14 @@ export class BodySilhouettePass {
             ? inside != upInside
             : fullInside && fullUp && (inside != upInside ||
               (inside && upInside && isSelfOcclusion(vUv, vec2(0.0, texel.y), 1.0))));
-          gl_FragColor = vec4(vertical ? 1.0 : 0.0, horizontal ? 1.0 : 0.0, 0.0, 1.0);
+          vec2 depthUv = inside ? vUv : (rightInside ? right : up);
+          float depth = viewDepth(depthUv);
+          float normalizedDepth = depthProjection.w > 0.5
+            ? log(max(depth, dashDepthRange.x) / dashDepthRange.x) / log(dashDepthRange.y / dashDepthRange.x)
+            : log(1.0 + max(depth - dashDepthRange.x, 0.0)) / log(1.0 + dashDepthRange.y - dashDepthRange.x);
+          float packedDepth = floor(clamp(normalizedDepth, 0.0, 1.0) * 65535.0 + 0.5);
+          gl_FragColor = vec4(vertical ? 1.0 : 0.0, horizontal ? 1.0 : 0.0,
+            floor(packedDepth / 256.0) / 255.0, mod(packedDepth, 256.0) / 255.0);
           return;
         }
         float nearest = radius + 1.0;
@@ -360,6 +369,9 @@ export class BodySilhouettePass {
     );
     uniforms.logDepthFar.value = renderer.capabilities?.logarithmicDepthBuffer &&
       camera instanceof THREE.PerspectiveCamera ? Math.log2(camera.far + 1) : 0;
+    if (camera instanceof THREE.PerspectiveCamera || camera instanceof THREE.OrthographicCamera) {
+      uniforms.dashDepthRange.value.set(camera.near, camera.far);
+    }
     try {
       this.lineCamera.right = this.target.width / pixelRatio;
       this.lineCamera.top = this.target.height / pixelRatio;
@@ -418,12 +430,12 @@ export class BodySilhouettePass {
           renderer.readRenderTargetPixels(
             this.contourTarget, x, y, width, height, pixels,
           );
-          this.createLines(bodyIndex, style, pixels, pixelRatio, lineScale, ownerIds.get(bodyIndex)!, bounds, false, outputScale);
+          this.createLines(bodyIndex, style, pixels, pixelRatio, lineScale, ownerIds.get(bodyIndex)!, bounds, camera, false, outputScale);
           uniforms.useDepth.value = 2;
           this.drawBody(renderer, camera, bodyIndex, true, this.contourTarget);
           const silhouettePixels = new Uint8Array(width * height * 4);
           renderer.readRenderTargetPixels(this.contourTarget, x, y, width, height, silhouettePixels);
-          this.createLines(bodyIndex, style, silhouettePixels, pixelRatio, lineScale, ownerIds.get(bodyIndex)!, bounds, true);
+          this.createLines(bodyIndex, style, silhouettePixels, pixelRatio, lineScale, ownerIds.get(bodyIndex)!, bounds, camera, true);
           uniforms.useDepth.value = 1;
         }
         this.outlineKey = key;
@@ -527,11 +539,37 @@ export class BodySilhouettePass {
     lineScale: number,
     ownerId: THREE.Vector3,
     bounds: { x: number; y: number; width: number; height: number },
+    camera: THREE.Camera,
     silhouette = false,
     outputScale = 1,
   ): void {
+    const projection = camera.projectionMatrix.elements;
+    const perspective = camera instanceof THREE.PerspectiveCamera;
+    const supportedCamera = perspective || camera instanceof THREE.OrthographicCamera;
+    const near = supportedCamera ? camera.near : 0;
+    const far = supportedCamera ? camera.far : 1;
+    const point = (result: THREE.Vector3, x: number, y: number, depth: number) => {
+      const ndcX = 2 * x / this.target.width - 1;
+      const ndcY = 2 * y / this.target.height - 1;
+      return perspective
+        ? result.set((ndcX + projection[8]) * depth / projection[0], (ndcY + projection[9]) * depth / projection[5], -depth)
+        : result.set((ndcX - projection[12]) / projection[0], (ndcY - projection[13]) / projection[5], -depth);
+    };
+    const start = new THREE.Vector3();
+    const end = new THREE.Vector3();
+    const depthAt = (pixel: number) => {
+      const encoded = (pixels[pixel * 4 + 2] * 256 + pixels[pixel * 4 + 3]) / 65535;
+      return perspective ? near * Math.pow(far / near, encoded) : near + Math.expm1(encoded * Math.log1p(far - near));
+    };
     const { positions, distances } = traceOutlineContours(
       pixels, bounds.width, bounds.height, pixelRatio, bounds.x, bounds.y,
+      style.dashSize > 0 && supportedCamera
+        ? (x1, y1, x2, y2, pixel, previousPixel) => {
+          const depth = depthAt(pixel);
+          const previousDepth = previousPixel < 0 ? depth : depthAt(previousPixel);
+          return point(start, x1, y1, previousDepth).distanceTo(point(end, x2, y2, depth));
+        }
+        : undefined,
     );
     if (positions.length === 0) return;
     const geometry = new LineSegmentsGeometry().setPositions(positions);
@@ -606,7 +644,13 @@ export class BodySilhouettePass {
     renderer.render(this.maskScene, camera);
     if (renderOverlay) {
       renderer.setRenderTarget(previousTarget);
-      renderer.render(this.overlayScene, this.overlayCamera);
+      const blending = this.overlayMaterial.blending;
+      if (this.overlayMaterial.uniforms.useDepth.value > 0) this.overlayMaterial.blending = THREE.NoBlending;
+      try {
+        renderer.render(this.overlayScene, this.overlayCamera);
+      } finally {
+        this.overlayMaterial.blending = blending;
+      }
     }
     this.maskScene.clear();
     return true;

@@ -152,8 +152,9 @@ test("outline widths retain their live-view cap when export pixels are scaled", 
   pixels[0] = 255;
   const style = { color: 0, thickness: 4, dashSize: 2 };
   const bounds = { x: 0, y: 0, width: 2, height: 2 };
-  pass.createLines(1, style, pixels, 2, 1, new THREE.Vector3(), bounds);
-  pass.createLines(2, style, pixels, 8, 4, new THREE.Vector3(), bounds);
+  const camera = new THREE.OrthographicCamera();
+  pass.createLines(1, style, pixels, 2, 1, new THREE.Vector3(), bounds, camera);
+  pass.createLines(2, style, pixels, 8, 4, new THREE.Vector3(), bounds, camera);
   assert.equal(pass.lines.get(1).material.linewidth, 3);
   assert.equal(pass.lines.get(2).material.linewidth, 3);
   assert.equal(pass.lines.get(2).material.dashSize, 2);
@@ -166,7 +167,8 @@ test("outline owner mask uses output dimensions when rendered at a higher resolu
   const pixels = new Uint8Array(16);
   pixels[0] = 255;
   pass.createLines(1, { color: 0, thickness: 1, dashSize: 0 }, pixels,
-    1.28, 1.28, new THREE.Vector3(), { x: 0, y: 0, width: 2, height: 2 }, false, 4);
+    1.28, 1.28, new THREE.Vector3(), { x: 0, y: 0, width: 2, height: 2 },
+    new THREE.OrthographicCamera(), false, 4);
   const shader = { uniforms: {}, fragmentShader: "void main() {" };
   pass.lines.get(1).material.onBeforeCompile(shader);
   assert.deepEqual(shader.uniforms.outlineSize.value.toArray(), [4096, 3072]);
