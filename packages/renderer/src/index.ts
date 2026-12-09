@@ -200,6 +200,7 @@ const SELECTED_FACE_COLOR = 0xffc7c7;
 const EDGE_COLOR = 0x000000;
 const SELECTED_EDGE_COLOR = 0xff0000;
 const DEFAULT_FACE_OPACITY = 0.5;
+const SELECTION_HIGHLIGHT_LAYER = 1;
 
 export function fitCameraToBounds(
   camera: THREE.PerspectiveCamera,
@@ -539,6 +540,7 @@ export function createGeometryGroup(
       highlight.userData.isSmoothEdge = isSmooth;
       highlight.userData.isSelectionHighlight = true;
       highlight.userData.isSelected = false;
+      highlight.layers.set(SELECTION_HIGHLIGHT_LAYER);
       highlight.renderOrder = 2;
       updateEdgeVisibility(highlight, clampedEdgeThickness*1.5, showSmoothEdges);
       group.add(highlight);
@@ -1060,6 +1062,7 @@ export function setGeometryGroupEdgeSelection(
     highlight.userData.bodyIndex = highlightData.bodyIndex;
     highlight.userData.isBodyHidden =
       (group.userData.hiddenBodies as Set<number> | undefined)?.has(highlightData.bodyIndex) ?? false;
+    highlight.layers.set(SELECTION_HIGHLIGHT_LAYER);
     highlight.renderOrder = 2;
     updateEdgeVisibility(
       highlight,
@@ -1434,6 +1437,37 @@ export function renderSceneWithDepthPrepass(
   renderer.render(scene, camera);
 }
 
+export function renderSceneWithOutlines(
+  renderer: Pick<THREE.WebGLRenderer, "clear" | "render">,
+  scene: THREE.Scene,
+  camera: THREE.Camera,
+  geometryGroup: THREE.Group | undefined,
+  renderOutlines: () => void,
+  clearPrepassDepth = false,
+): void {
+  const cameraLayers = camera.layers.mask;
+  try {
+    camera.layers.disable(SELECTION_HIGHLIGHT_LAYER);
+    renderSceneWithDepthPrepass(renderer, scene, camera, geometryGroup, clearPrepassDepth);
+    renderOutlines();
+
+    if (!geometryGroup?.visible || !geometryGroup.children.some(
+      (object) => object.userData.isSelectionHighlight && object.visible,
+    )) return;
+
+    const background = scene.background;
+    try {
+      scene.background = null;
+      camera.layers.set(SELECTION_HIGHLIGHT_LAYER);
+      renderer.render(scene, camera);
+    } finally {
+      scene.background = background;
+    }
+  } finally {
+    camera.layers.mask = cameraLayers;
+  }
+}
+
 export const DEFAULT_BACKGROUND_COLOR = 0xf1f3f5;
 
 export function createStepRenderer(
@@ -1559,8 +1593,9 @@ export function createStepRenderer(
   };
 
   const render = (transparent = false, lineScale = 1) => {
-    renderSceneWithDepthPrepass(renderer, scene, camera, geometryGroup, transparent);
-    silhouettePass.render(renderer, camera, renderer.getPixelRatio() * outlineScale, lineScale * outlineScale, 1 / outlineScale);
+    renderSceneWithOutlines(renderer, scene, camera, geometryGroup, () => {
+      silhouettePass.render(renderer, camera, renderer.getPixelRatio() * outlineScale, lineScale * outlineScale, 1 / outlineScale);
+    }, transparent);
   };
 
   const draw = () => {

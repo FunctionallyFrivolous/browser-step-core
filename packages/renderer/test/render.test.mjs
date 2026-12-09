@@ -19,6 +19,7 @@ import {
   raycastFaceIndex,
   raycastEdge,
   renderSceneWithDepthPrepass,
+  renderSceneWithOutlines,
   setGeometryGroupEdgeColor,
   setGeometryGroupEdgeDashSize,
   setGeometryGroupEdgeThickness,
@@ -1313,6 +1314,84 @@ test("renders a depth-only face prepass before depth-tested edges", () => {
   assert.equal(highlight.material.depthTest, true);
   assert.equal(highlight.material.depthWrite, true);
 
+  disposeGroup(group);
+});
+
+test("renders visible face and edge highlights after outlines without clearing the background", () => {
+  const group = createGeometryGroup([{
+    faceIndex: 4,
+    bodyIndex: 0,
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+    indices: new Uint32Array([0, 1, 2]),
+    edges: [{ edgeIndex: 9, positions: new Float32Array([0, 0, 0, 1, 0, 0]) }],
+  }]);
+  const scene = new THREE.Scene();
+  const background = new THREE.Color(0xffffff);
+  scene.background = background;
+  scene.add(group);
+  const camera = new THREE.PerspectiveCamera();
+  camera.layers.enable(2);
+  const originalLayers = camera.layers.mask;
+  const passes = [];
+  const renderer = {
+    clear: (...args) => passes.push({ clear: args }),
+    render: () => passes.push({
+      background: scene.background,
+      visible: group.children.filter((object) =>
+        object.visible && object.layers.test(camera.layers),
+      ),
+    }),
+  };
+
+  for (const scope of ["face", "edge"]) {
+    setGeometryGroupSelection(group, new Set([4]), scope);
+    setGeometryGroupEdgeSelection(group, scope === "edge" ? [9] : []);
+    passes.length = 0;
+    renderSceneWithOutlines(renderer, scene, camera, group, () => passes.push("outlines"));
+    const highlights = getSelectionHighlights(group).filter((object) => object.visible);
+    assert.ok(highlights.length > 0);
+    assert.ok(passes[2].visible.every((object) => !object.userData.isSelectionHighlight));
+    assert.equal(passes[3], "outlines");
+    assert.equal(passes[4].background, null);
+    assert.deepEqual(passes[4].visible, highlights);
+    assert.ok(highlights.every((object) => !object.material.depthTest && !object.material.depthWrite));
+    assert.equal(scene.background, background);
+    assert.equal(camera.layers.mask, originalLayers);
+  }
+
+  setGeometryGroupHiddenBodies(group, new Set([0]));
+  passes.length = 0;
+  renderSceneWithOutlines(renderer, scene, camera, group, () => passes.push("outlines"), true);
+  assert.deepEqual(passes.map((pass) => pass.clear ?? (pass === "outlines" ? pass : "render")), [
+    [true, true, true], "render", [false, true, false], "render", "outlines",
+  ]);
+  assert.equal(scene.background, background);
+  assert.equal(camera.layers.mask, originalLayers);
+  disposeGroup(group);
+});
+
+test("restores render state if the final highlight pass fails", () => {
+  const group = createGeometryGroup([{
+    faceIndex: 4,
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+    indices: new Uint32Array([0, 1, 2]),
+  }]);
+  setGeometryGroupSelection(group, new Set([4]), "face");
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0xffffff);
+  const background = scene.background;
+  scene.add(group);
+  const camera = new THREE.PerspectiveCamera();
+  const originalLayers = camera.layers.mask;
+  const renderer = {
+    clear: () => {},
+    render: () => {
+      if (scene.background === null) throw new Error("highlight failure");
+    },
+  };
+  assert.throws(() => renderSceneWithOutlines(renderer, scene, camera, group, () => {}), /highlight failure/);
+  assert.equal(scene.background, background);
+  assert.equal(camera.layers.mask, originalLayers);
   disposeGroup(group);
 });
 
