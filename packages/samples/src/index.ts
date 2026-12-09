@@ -1,17 +1,13 @@
-export const sampleModels = [
-  {
-    name: "GDT_Hole_Str.step",
-    url: new URL("./models/GDT_Hole_Str.step", import.meta.url).href,
-  },
-  {
-    name: "multibodyTest.step",
-    url: new URL("./models/multibodyTest.step", import.meta.url).href,
-  },
-  {
-    name: "tester.step",
-    url: new URL("./models/tester.step", import.meta.url).href,
-  },
-] as const;
+/// <reference types="vite/client" />
+
+const modelUrls = import.meta.glob<string>(
+  ["./models/*.[sS][tT][eE][pP]", "./models/*.[sS][tT][pP]"],
+  { eager: true, query: "?url", import: "default" },
+);
+
+export const sampleModels = Object.entries(modelUrls)
+  .map(([path, url]) => ({ name: path.slice("./models/".length), url }))
+  .sort((a, b) => a.name.localeCompare(b.name));
 
 export const defaultSample = sampleModels.find(
   ({ name }) => name === "multibodyTest.step",
