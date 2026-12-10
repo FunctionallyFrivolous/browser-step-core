@@ -2325,7 +2325,11 @@ test("edge masks use visible hard and soft geometry, independently of dash styli
       indices: new Uint32Array([0, 1, 2]),
       ...(topological ? { edges: [{ edgeIndex: 1, positions: new Float32Array([0, 0, 0, 1, 0, 0]) }] } : {}),
     };
-    const group = createGeometryGroup([mesh]);
+    const group = createGeometryGroup([mesh, {
+      faceIndex: 1, bodyIndex: 2,
+      positions: new Float32Array([0, 0, 1, 1, 0, 1, 0, 1, 1]),
+      indices: new Uint32Array([0, 1, 2]),
+    }]);
     const edge = group.children.find((child) => child.userData.isEdgeLine && !child.userData.isSelectionHighlight);
     edge.userData.isSmoothEdge = true;
     setGeometryGroupEdgeDashSize(group, 2);
@@ -2334,7 +2338,7 @@ test("edge masks use visible hard and soft geometry, independently of dash styli
     pass.setSize(100, 100);
     pass.setGroup(group);
     let target = null;
-    let masks = 0;
+    const masks = [];
     let reads = 0;
     const renderer = {
       getRenderTarget: () => target,
@@ -2347,7 +2351,7 @@ test("edge masks use visible hard and soft geometry, independently of dash styli
       render: (scene) => {
         const mask = scene.children.find((child) => child.material === pass.edgeMaskMaterial);
         if (!mask) return;
-        masks++;
+        masks.push(scene.children.filter((child) => child.material === pass.edgeDepthMaterial).length);
         assert.equal(mask.geometry, edge.geometry);
         assert.equal(mask.material.dashed, false);
         assert.equal(scene.children.some((child) => child.material === pass.edgeDepthMaterial), true);
@@ -2355,19 +2359,33 @@ test("edge masks use visible hard and soft geometry, independently of dash styli
     };
     const camera = new THREE.OrthographicCamera();
     pass.render(renderer, camera, 1);
-    assert.equal(masks, 1);
+    assert.deepEqual(masks, [2]);
     pass.render(renderer, camera, 1);
     assert.equal(reads, 2);
     setGeometryGroupSmoothEdgesVisible(group, false);
     pass.render(renderer, camera, 1);
-    assert.equal(masks, 1);
+    assert.deepEqual(masks, [2]);
     assert.equal(reads, 4);
     setGeometryGroupSmoothEdgesVisible(group, true);
     pass.render(renderer, camera, 1);
-    assert.equal(masks, 2);
+    assert.deepEqual(masks, [2, 2]);
+    setGeometryGroupHiddenBodies(group, new Set([2]));
+    pass.render(renderer, camera, 1);
+    assert.deepEqual(masks, [2, 2, 1]);
     setGeometryGroupEdgeThickness(group, 0);
     pass.render(renderer, camera, 1);
-    assert.equal(masks, 2);
+    assert.deepEqual(masks, [2, 2, 1]);
+    const shader = {
+      uniforms: {},
+      vertexShader: "void main() { dir = normalize( dir ); }",
+      fragmentShader: "void main() { #include <logdepthbuf_fragment> gl_FragColor = vec4( diffuseColor.rgb, alpha ); #include <colorspace_fragment> }",
+    };
+    pass.edgeMaskMaterial.onBeforeCompile(shader);
+    assert.equal(shader.uniforms.edgeBodyDepth.value, pass.target.depthTexture);
+    assert.equal(shader.uniforms.edgeSceneDepth.value, pass.ownerTarget.depthTexture);
+    assert.match(shader.fragmentShader, /abs\(depth - lineDepth\) < 0\.00002/);
+    assert.match(shader.fragmentShader, /lineDepth <= sceneDepth \+ 0\.00002/);
+    assert.match(shader.fragmentShader, /if \(!matchesDepth\) discard/);
     pass.dispose();
     disposeGroup(group);
   }

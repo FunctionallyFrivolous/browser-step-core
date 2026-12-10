@@ -232,12 +232,36 @@ export class BodySilhouettePass {
       );
     };
     this.edgeMaskMaterial.onBeforeCompile = (shader) => {
+      shader.uniforms.edgeBodyDepth = { value: this.target.depthTexture };
+      shader.uniforms.edgeSceneDepth = { value: this.ownerTarget.depthTexture };
+      shader.uniforms.edgeTexel = this.overlayMaterial.uniforms.texel;
       shader.vertexShader = shader.vertexShader
         .replace("void main() {", "varying float edgeDirection;\nvoid main() {")
         .replace("dir = normalize( dir );", `dir = normalize( dir );
           edgeDirection = (1.0 + 254.0 * mod(atan(dir.y, dir.x) + 3.14159265, 3.14159265) / 3.14159265) / 255.0;`);
       shader.fragmentShader = shader.fragmentShader
-        .replace("void main() {", "varying float edgeDirection;\nvoid main() {")
+        .replace("void main() {", `varying float edgeDirection;
+          uniform sampler2D edgeBodyDepth;
+          uniform sampler2D edgeSceneDepth;
+          uniform vec2 edgeTexel;
+          void main() {`)
+        .replace("#include <logdepthbuf_fragment>", `#include <logdepthbuf_fragment>
+          float lineDepth = gl_FragCoord.z;
+          #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
+            if (vIsPerspective > 0.5) lineDepth = gl_FragDepth;
+          #endif
+          vec2 uv = gl_FragCoord.xy * edgeTexel;
+          bool matchesDepth = false;
+          for (int x = -2; x <= 2; x++) {
+            for (int y = -2; y <= 2; y++) {
+              vec2 sampleUv = uv + vec2(float(x), float(y)) * edgeTexel;
+              float depth = texture2D(edgeBodyDepth, sampleUv).r;
+              float sceneDepth = texture2D(edgeSceneDepth, sampleUv).r;
+              if (depth < 1.0 && abs(depth - lineDepth) < 0.00002 &&
+                  lineDepth <= sceneDepth + 0.00002) matchesDepth = true;
+            }
+          }
+          if (!matchesDepth) discard;`)
         .replace("gl_FragColor = vec4( diffuseColor.rgb, alpha );", "gl_FragColor = vec4(0.0, 0.0, edgeDirection, 1.0);")
         .replace("#include <colorspace_fragment>", "");
     };
@@ -465,8 +489,10 @@ export class BodySilhouettePass {
         this.ownerScene.clear();
         uniforms.useDepth.value = 1;
         for (const [bodyIndex, style] of outlinedBodies) {
+          if (!this.drawBody(renderer, camera, bodyIndex, true, this.contourTarget, false)) continue;
           uniforms.useEdgeMask.value = this.drawEdgeMask(renderer, camera, bodyIndex, pixelRatio) ? 1 : 0;
-          if (!this.drawBody(renderer, camera, bodyIndex, true, this.contourTarget)) continue;
+          renderer.setRenderTarget(this.contourTarget);
+          renderer.render(this.overlayScene, this.overlayCamera);
           const bounds = this.getReadbackBounds(bodyIndex, camera);
           if (!bounds) continue;
           const { x, y, width, height } = bounds;
@@ -538,12 +564,14 @@ export class BodySilhouettePass {
   private drawEdgeMask(renderer: THREE.WebGLRenderer, camera: THREE.Camera, bodyIndex: number, pixelRatio: number): boolean {
     const edges = (this.edges.get(bodyIndex) ?? []).filter(({ source }) => source.visible);
     if (edges.length === 0) return false;
-    for (const { source } of this.bodies.get(bodyIndex) ?? []) {
-      if (!source.visible) continue;
-      const depth = new THREE.Mesh(source.geometry, this.edgeDepthMaterial);
-      depth.matrixAutoUpdate = false;
-      depth.matrix.copy(source.matrixWorld);
-      this.edgeScene.add(depth);
+    for (const body of this.bodies.values()) {
+      for (const { source } of body) {
+        if (!source.visible) continue;
+        const depth = new THREE.Mesh(source.geometry, this.edgeDepthMaterial);
+        depth.matrixAutoUpdate = false;
+        depth.matrix.copy(source.matrixWorld);
+        this.edgeScene.add(depth);
+      }
     }
     for (const { source, mask } of edges) {
       mask.matrix.copy(source.matrixWorld);
