@@ -5,6 +5,7 @@ import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { BodySilhouettePass, type BodyOutlineStyle } from "./body-silhouette.ts";
+import { BodyOutlineLines } from "./body-outline-lines.ts";
 import { capturePng, pngOutlineScale } from "./png.ts";
 import type { CameraProjection, StyleState, ViewState } from "@browser-step/core";
 
@@ -1525,6 +1526,7 @@ export function createStepRenderer(
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   container.append(renderer.domElement);
   const silhouettePass = new BodySilhouettePass();
+  const outlineLines = new BodyOutlineLines();
 
   scene.add(new THREE.HemisphereLight(0xffffff, 0x596575, 2));
   const light = new THREE.DirectionalLight(0xffffff, 2);
@@ -1593,9 +1595,16 @@ export function createStepRenderer(
   };
 
   const render = (transparent = false, lineScale = 1) => {
-    renderSceneWithOutlines(renderer, scene, camera, geometryGroup, () => {
-      silhouettePass.render(renderer, camera, renderer.getPixelRatio() * outlineScale, lineScale * outlineScale, 1 / outlineScale);
-    }, transparent);
+    const size = renderer.getSize(new THREE.Vector2());
+    outlineLines.update(camera, size.x, size.y);
+    outlineLines.attach();
+    try {
+      renderSceneWithOutlines(renderer, scene, camera, geometryGroup, () => {
+        silhouettePass.render(renderer, camera, renderer.getPixelRatio() * outlineScale, lineScale * outlineScale, 1 / outlineScale, false);
+      }, transparent);
+    } finally {
+      outlineLines.detach();
+    }
   };
 
   const draw = () => {
@@ -1844,6 +1853,7 @@ export function createStepRenderer(
 
   const renderMeshes = (meshes: TriangleMesh[], style: StyleState) => {
     if (geometryGroup) {
+      outlineLines.dispose();
       scene.remove(geometryGroup);
       disposeGeometryGroup(geometryGroup);
     }
@@ -1861,6 +1871,7 @@ export function createStepRenderer(
     };
     setGeometryGroupEdgeDashSize(geometryGroup, edgeDashSize);
     silhouettePass.setGroup(geometryGroup);
+    outlineLines.setGroup(geometryGroup);
     setGeometryGroupStyle(geometryGroup, style);
     setGeometryGroupSelection(
       geometryGroup,
@@ -1933,6 +1944,7 @@ export function createStepRenderer(
       window.removeEventListener("keydown", handleKeyDown);
       controls.dispose();
       silhouettePass.dispose();
+      outlineLines.dispose();
       if (geometryGroup) disposeGeometryGroup(geometryGroup);
       renderer.dispose();
       container.removeChild(renderer.domElement);
