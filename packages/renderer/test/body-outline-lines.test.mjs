@@ -1,0 +1,85 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import * as THREE from "three";
+import { BodyOutlineLines } from "../src/body-outline-lines.ts";
+
+function fixture() {
+  const group = new THREE.Group();
+  group.userData.bodyOutlines = new Map([
+    [1, { color: 0x123456, thickness: 2, dashSize: 0.25 }],
+    [2, { color: 0x654321, thickness: 0, dashSize: 0 }],
+  ]);
+  for (const [bodyIndex, x] of [[1, 0], [2, 4]]) {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), new THREE.MeshBasicMaterial());
+    mesh.userData.bodyIndex = bodyIndex;
+    mesh.position.x = x;
+    group.add(mesh);
+  }
+  const camera = new THREE.OrthographicCamera(-4, 4, 4, -4, 0.1, 100);
+  camera.position.z = 10;
+  camera.updateMatrixWorld();
+  const outlines = new BodyOutlineLines();
+  outlines.setGroup(group);
+  return { group, camera, outlines };
+}
+
+function outline(group) {
+  return group.children.find((child) => child.userData.isBodyOutline);
+}
+
+test("outlines are body-space depth-tested lines with model-space dash distances", () => {
+  const { group, camera, outlines } = fixture();
+  outlines.update(camera, 800, 600);
+  outlines.attach();
+  const line = outline(group);
+  assert.equal(line.userData.bodyIndex, 1);
+  assert.equal(line.material.color.getHex(), 0x123456);
+  assert.equal(line.material.linewidth, 2);
+  assert.equal(line.material.depthTest, true);
+  assert.equal(line.material.depthWrite, true);
+  assert.equal(line.material.dashSize, 0.25);
+  assert.equal(line.geometry.instanceCount, 4);
+  assert.deepEqual(Array.from(line.geometry.attributes.instanceDistanceStart.data.array), [0, 2, 2, 4, 4, 6, 6, 8]);
+  const positions = line.geometry.attributes.instanceStart.data.array;
+  for (let i = 0; i < positions.length; i += 3) assert.equal(positions[i + 2], 1);
+  outlines.detach();
+
+  camera.zoom = 2;
+  camera.updateProjectionMatrix();
+  outlines.update(camera, 800, 600);
+  outlines.attach();
+  assert.deepEqual(Array.from(outline(group).geometry.attributes.instanceDistanceStart.data.array), [0, 2, 2, 4, 4, 6, 6, 8]);
+  outlines.dispose();
+});
+
+test("outlines follow camera, body transforms, visibility and outline selection", () => {
+  const { group, camera, outlines } = fixture();
+  outlines.update(camera, 100, 100);
+  outlines.attach();
+  const original = outline(group);
+  outlines.detach();
+  camera.position.set(10, 10, 10);
+  camera.lookAt(0, 0, 0);
+  outlines.update(camera, 100, 100);
+  outlines.attach();
+  assert.notEqual(outline(group), original);
+  assert.equal(outline(group).geometry.instanceCount, 6);
+  outlines.detach();
+
+  group.children[0].position.x = 2;
+  group.userData.selectedOutlines = new Set([1]);
+  outlines.update(camera, 200, 100);
+  outlines.attach();
+  const selected = outline(group);
+  assert.equal(selected.material.color.getHex(), 0xff0000);
+  assert.equal(selected.material.depthTest, false);
+  assert.equal(selected.material.dashed, false);
+  assert.ok(Math.max(...Array.from(selected.geometry.attributes.instanceStart.data.array).filter((_, i) => i % 3 === 0)) >= 3);
+  outlines.detach();
+
+  group.userData.hiddenBodies = new Set([1]);
+  outlines.update(camera, 200, 100);
+  outlines.attach();
+  assert.equal(outline(group), undefined);
+  outlines.dispose();
+});
