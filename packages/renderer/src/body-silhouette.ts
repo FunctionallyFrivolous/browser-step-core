@@ -11,6 +11,8 @@ export interface BodyOutlineStyle {
 }
 
 const MAX_OUTLINE_RADIUS = 6;
+export const DEFAULT_OUTLINE_EDGE_TOLERANCE = 5;
+export const MAX_OUTLINE_EDGE_TOLERANCE = 12;
 
 function createDepthTarget(): THREE.WebGLRenderTarget {
   const target = new THREE.WebGLRenderTarget(1, 1, {
@@ -83,6 +85,8 @@ export class BodySilhouettePass {
     depthWrite: false,
   });
   private outlineKey = "";
+  private edgeTolerance = DEFAULT_OUTLINE_EDGE_TOLERANCE;
+  private readonly edgeDepthSampleStep = { value: 1 };
   private readonly ownerMaterials = new Map<number, THREE.ShaderMaterial>();
   private readonly ownerScene = new THREE.Scene();
   private readonly outlineMaskMaterial = new THREE.MeshBasicMaterial({
@@ -235,6 +239,7 @@ export class BodySilhouettePass {
       shader.uniforms.edgeBodyDepth = { value: this.target.depthTexture };
       shader.uniforms.edgeSceneDepth = { value: this.ownerTarget.depthTexture };
       shader.uniforms.edgeTexel = this.overlayMaterial.uniforms.texel;
+      shader.uniforms.edgeDepthSampleStep = this.edgeDepthSampleStep;
       shader.vertexShader = shader.vertexShader
         .replace("void main() {", "varying float edgeDirection;\nvoid main() {")
         .replace("dir = normalize( dir );", `dir = normalize( dir );
@@ -244,6 +249,7 @@ export class BodySilhouettePass {
           uniform sampler2D edgeBodyDepth;
           uniform sampler2D edgeSceneDepth;
           uniform vec2 edgeTexel;
+          uniform float edgeDepthSampleStep;
           void main() {`)
         .replace("#include <logdepthbuf_fragment>", `#include <logdepthbuf_fragment>
           float lineDepth = gl_FragCoord.z;
@@ -254,7 +260,7 @@ export class BodySilhouettePass {
           bool matchesDepth = false;
           for (int x = -2; x <= 2; x++) {
             for (int y = -2; y <= 2; y++) {
-              vec2 sampleUv = uv + vec2(float(x), float(y)) * edgeTexel;
+              vec2 sampleUv = uv + vec2(float(x), float(y)) * edgeTexel * edgeDepthSampleStep;
               float depth = texture2D(edgeBodyDepth, sampleUv).r;
               float sceneDepth = texture2D(edgeSceneDepth, sampleUv).r;
               if (depth < 1.0 && abs(depth - lineDepth) < 0.00002 &&
@@ -265,6 +271,14 @@ export class BodySilhouettePass {
         .replace("gl_FragColor = vec4( diffuseColor.rgb, alpha );", "gl_FragColor = vec4(0.0, 0.0, edgeDirection, 1.0);")
         .replace("#include <colorspace_fragment>", "");
     };
+  }
+
+  setEdgeTolerance(tolerance: number): void {
+    if (!Number.isFinite(tolerance)) return;
+    const next = THREE.MathUtils.clamp(tolerance, 1, MAX_OUTLINE_EDGE_TOLERANCE);
+    if (next === this.edgeTolerance) return;
+    this.edgeTolerance = next;
+    this.outlineKey = "";
   }
 
   setSize(width: number, height: number): void {
@@ -577,7 +591,8 @@ export class BodySilhouettePass {
       mask.matrix.copy(source.matrixWorld);
       this.edgeScene.add(mask);
     }
-    this.edgeMaskMaterial.linewidth = 4 / pixelRatio;
+    this.edgeMaskMaterial.linewidth = this.edgeTolerance * 2;
+    this.edgeDepthSampleStep.value = Math.max(1, this.edgeTolerance * pixelRatio / 2);
     this.edgeMaskMaterial.resolution.set(this.target.width / pixelRatio, this.target.height / pixelRatio);
     renderer.setRenderTarget(this.edgeTarget);
     renderer.setClearColor(0x000000, 0);

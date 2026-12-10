@@ -5,6 +5,7 @@ import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { BodySilhouettePass, type BodyOutlineStyle } from "./body-silhouette.ts";
+export { DEFAULT_OUTLINE_EDGE_TOLERANCE, MAX_OUTLINE_EDGE_TOLERANCE } from "./body-silhouette.ts";
 import { capturePng, pngOutlineScale } from "./png.ts";
 import type { CameraProjection, StyleState, ViewState } from "@browser-step/core";
 
@@ -1490,6 +1491,7 @@ export function createStepRenderer(
   getBodyOutlineStyle(bodyIndex: number): BodyOutlineStyle | undefined;
   setSelectedOutlines(bodyIndices: readonly number[]): void;
   setBodyOutlineStyle(style: Partial<BodyOutlineStyle>, bodyIndices: readonly number[]): void;
+  setOutlineEdgeTolerance(tolerance: number): void;
   setStyleState(style: StyleState): void;
   setBackgroundColor(color: number): void;
   setFaceColor(color: number, faceIndices: readonly number[]): void;
@@ -1903,6 +1905,7 @@ export function createStepRenderer(
     getBodyOutlineStyle,
     setSelectedOutlines,
     setBodyOutlineStyle,
+    setOutlineEdgeTolerance: (tolerance) => silhouettePass.setEdgeTolerance(tolerance),
     fitToView,
     setProjection,
     setOrbitMode,

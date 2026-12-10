@@ -2391,6 +2391,55 @@ test("edge masks use visible hard and soft geometry, independently of dash styli
   }
 });
 
+test("outline edge tolerance changes mask coverage and invalidates cached contours", () => {
+  const group = createGeometryGroup([{
+    faceIndex: 0, bodyIndex: 1,
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+    indices: new Uint32Array([0, 1, 2]),
+  }]);
+  setGeometryGroupBodyOutlineStyle(group, { thickness: 1 }, [1]);
+  const pass = new BodySilhouettePass();
+  pass.setSize(100, 100);
+  pass.setGroup(group);
+  let target = null;
+  let reads = 0;
+  const masks = [];
+  const renderer = {
+    getRenderTarget: () => target,
+    setRenderTarget: (value) => { target = value; },
+    getClearColor: (value) => value,
+    getClearAlpha: () => 1,
+    setClearColor: () => {},
+    clear: () => {},
+    readRenderTargetPixels: () => { reads++; },
+    render: (scene) => {
+      if (scene.children.some((child) => child.material === pass.edgeMaskMaterial)) {
+        masks.push([pass.edgeMaskMaterial.linewidth, pass.edgeDepthSampleStep.value]);
+      }
+    },
+  };
+  const camera = new THREE.OrthographicCamera();
+  pass.render(renderer, camera, 2);
+  assert.deepEqual(masks, [[10, 5]]);
+  pass.render(renderer, camera, 2);
+  assert.equal(reads, 2);
+  pass.setEdgeTolerance(8);
+  pass.render(renderer, camera, 2);
+  assert.deepEqual(masks.at(-1), [16, 8]);
+  assert.equal(reads, 4);
+  pass.setEdgeTolerance(NaN);
+  pass.render(renderer, camera, 2);
+  assert.equal(reads, 4);
+  pass.setEdgeTolerance(100);
+  pass.render(renderer, camera, 2);
+  assert.deepEqual(masks.at(-1), [24, 12]);
+  pass.setEdgeTolerance(0);
+  pass.render(renderer, camera, 2);
+  assert.deepEqual(masks.at(-1), [2, 1]);
+  pass.dispose();
+  disposeGroup(group);
+});
+
 test("bounds readback to projected body and conservatively handles near-plane crossings", () => {
   const group = createGeometryGroup([
     { faceIndex: 0, bodyIndex: 1, positions: new Float32Array([-0.5, -0.5, 0, 0.5, -0.5, 0, 0, 0.5, 0]), indices: new Uint32Array([0, 1, 2]) },

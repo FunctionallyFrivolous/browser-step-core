@@ -9,6 +9,8 @@ import {
   alignViewToNormal,
   createStepRenderer,
   DEFAULT_BACKGROUND_COLOR,
+  DEFAULT_OUTLINE_EDGE_TOLERANCE,
+  MAX_OUTLINE_EDGE_TOLERANCE,
   type CameraProjection,
   type OrbitMode,
   type SelectionScope,
@@ -175,6 +177,19 @@ edgeDashValue.value = "Solid";
 edgeDashValue.textContent = edgeDashValue.value;
 edgeDashControl.append("Edge Dash", edgeDashSlider, edgeDashValue);
 
+const outlineToleranceControl = document.createElement("label");
+const outlineToleranceSlider = document.createElement("input");
+outlineToleranceSlider.type = "range";
+outlineToleranceSlider.min = "1";
+outlineToleranceSlider.max = String(MAX_OUTLINE_EDGE_TOLERANCE);
+outlineToleranceSlider.step = "0.5";
+outlineToleranceSlider.value = String(DEFAULT_OUTLINE_EDGE_TOLERANCE);
+outlineToleranceSlider.setAttribute("aria-label", "Outline edge tolerance");
+const outlineToleranceValue = document.createElement("output");
+outlineToleranceValue.value = `${DEFAULT_OUTLINE_EDGE_TOLERANCE} px`;
+outlineToleranceValue.textContent = outlineToleranceValue.value;
+outlineToleranceControl.append("Outline edge tolerance (temporary)", outlineToleranceSlider, outlineToleranceValue);
+
 const edgeGroupSelect = document.createElement("select");
 edgeGroupSelect.setAttribute("aria-label", "Select edge group");
 for (const [value, label] of [
@@ -242,6 +257,7 @@ controls.append(
   opacityControl,
   edgeThicknessControl,
   edgeDashControl,
+  outlineToleranceControl,
   projectionSelect,
   orbitModeControl,
   lightingControl,
@@ -581,6 +597,12 @@ edgeDashSlider.addEventListener("input", () => {
   renderer.setBodyOutlineStyle({ dashSize: size }, getOutlineStyleTargets());
   if (!selectedEdgeGroup && faces.length === 0 && edges.length === 0) globalEdgeDashSize = size;
   updateEdgeDashControl();
+});
+outlineToleranceSlider.addEventListener("input", () => {
+  const tolerance = Number(outlineToleranceSlider.value);
+  renderer.setOutlineEdgeTolerance(tolerance);
+  outlineToleranceValue.value = `${tolerance} px`;
+  outlineToleranceValue.textContent = outlineToleranceValue.value;
 });
 function selectEdgeGroup(group: "hard" | "soft" | "outline"): void {
   const targetBodies = getEdgeGroupBodies(getVisibleBodyIndices(), getSelectedBodyIndices());
