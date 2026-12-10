@@ -1976,7 +1976,7 @@ test("body outlines default to zero thickness, follow style edits and skip hidde
   assert.equal(renders.length, 0);
   setGeometryGroupHiddenBodies(group, new Set());
   pass.render(renderer, camera, 1);
-  assert.equal(renders.length, 5);
+  assert.equal(renders.length, 6);
   pass.dispose();
   disposeGroup(group);
 });
@@ -2298,6 +2298,79 @@ test("traces connected open and closed boundaries with continuous line distances
   assert.equal(shifted.positions[1], contours.positions[1] + 5);
   assert.deepEqual(shifted.distances, contours.distances);
   assert.deepEqual(traceOutlineContours(new Uint8Array(16), 2, 2, 1), { positions: [], distances: [] });
+});
+
+test("suppresses parallel model edges without suppressing crossing contours or resetting dash distances", () => {
+  const width = 12;
+  const pixels = new Uint8Array(width * 12 * 4);
+  for (let y = 1; y <= 8; y++) {
+    const offset = (y * width + 5) * 4;
+    pixels[offset] = 255;
+    pixels[offset + 2] = y >= 3 && y <= 6 ? 128 : 0;
+  }
+  const partial = traceOutlineContours(pixels, width, 12, 1);
+  assert.equal(partial.positions.length, 24);
+  assert.deepEqual(partial.distances, [0, 1, 1, 2, 6, 7, 7, 8]);
+  for (let y = 1; y <= 8; y++) pixels[(y * width + 5) * 4 + 2] = 1;
+  assert.equal(traceOutlineContours(pixels, width, 12, 1).positions.length, 48);
+  for (let y = 1; y <= 8; y++) pixels[(y * width + 5) * 4 + 2] = 128;
+  assert.deepEqual(traceOutlineContours(pixels, width, 12, 1), { positions: [], distances: [] });
+});
+
+test("edge masks use visible hard and soft geometry, independently of dash styling", () => {
+  for (const topological of [false, true]) {
+    const mesh = {
+      faceIndex: 0, bodyIndex: 1,
+      positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+      indices: new Uint32Array([0, 1, 2]),
+      ...(topological ? { edges: [{ edgeIndex: 1, positions: new Float32Array([0, 0, 0, 1, 0, 0]) }] } : {}),
+    };
+    const group = createGeometryGroup([mesh]);
+    const edge = group.children.find((child) => child.userData.isEdgeLine && !child.userData.isSelectionHighlight);
+    edge.userData.isSmoothEdge = true;
+    setGeometryGroupEdgeDashSize(group, 2);
+    setGeometryGroupBodyOutlineStyle(group, { thickness: 2, dashSize: 1 }, [1]);
+    const pass = new BodySilhouettePass();
+    pass.setSize(100, 100);
+    pass.setGroup(group);
+    let target = null;
+    let masks = 0;
+    let reads = 0;
+    const renderer = {
+      getRenderTarget: () => target,
+      setRenderTarget: (value) => { target = value; },
+      getClearColor: (value) => value,
+      getClearAlpha: () => 1,
+      setClearColor: () => {},
+      clear: () => {},
+      readRenderTargetPixels: () => { reads++; },
+      render: (scene) => {
+        const mask = scene.children.find((child) => child.material === pass.edgeMaskMaterial);
+        if (!mask) return;
+        masks++;
+        assert.equal(mask.geometry, edge.geometry);
+        assert.equal(mask.material.dashed, false);
+        assert.equal(scene.children.some((child) => child.material === pass.edgeDepthMaterial), true);
+      },
+    };
+    const camera = new THREE.OrthographicCamera();
+    pass.render(renderer, camera, 1);
+    assert.equal(masks, 1);
+    pass.render(renderer, camera, 1);
+    assert.equal(reads, 2);
+    setGeometryGroupSmoothEdgesVisible(group, false);
+    pass.render(renderer, camera, 1);
+    assert.equal(masks, 1);
+    assert.equal(reads, 4);
+    setGeometryGroupSmoothEdgesVisible(group, true);
+    pass.render(renderer, camera, 1);
+    assert.equal(masks, 2);
+    setGeometryGroupEdgeThickness(group, 0);
+    pass.render(renderer, camera, 1);
+    assert.equal(masks, 2);
+    pass.dispose();
+    disposeGroup(group);
+  }
 });
 
 test("bounds readback to projected body and conservatively handles near-plane crossings", () => {
