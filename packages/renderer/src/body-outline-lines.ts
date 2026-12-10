@@ -38,10 +38,23 @@ export class BodyOutlineLines {
     if (!group) return;
     group.updateWorldMatrix(true, true);
     camera.updateWorldMatrix(true, false);
+    const styles = group.userData.bodyOutlines as Map<number, BodyOutlineStyle>;
+    const selected = group.userData.selectedOutlines as Set<number> | undefined;
+    const hidden = group.userData.hiddenBodies as Set<number> | undefined;
+    const active = new Set([...styles].filter(([index, style]) =>
+      !hidden?.has(index) && (style.thickness > 0 || selected?.has(index)),
+    ).map(([index]) => index));
+    if (!active.size) {
+      this.clearLines();
+      this.bodies.clear();
+      this.meshKey = "";
+      this.viewKey = "";
+      return;
+    }
     const faces: THREE.Mesh[] = [];
     group.traverse((object) => {
       if (object instanceof THREE.Mesh && !object.userData.isEdgeLine &&
-          typeof object.userData.bodyIndex === "number") faces.push(object);
+          active.has(object.userData.bodyIndex)) faces.push(object);
     });
     const inverse = group.matrixWorld.clone().invert();
     const meshKey = JSON.stringify(faces.map((face) => [
@@ -53,9 +66,6 @@ export class BodyOutlineLines {
       this.viewKey = "";
     }
 
-    const styles = group.userData.bodyOutlines as Map<number, BodyOutlineStyle>;
-    const selected = group.userData.selectedOutlines as Set<number> | undefined;
-    const hidden = group.userData.hiddenBodies as Set<number> | undefined;
     const viewKey = JSON.stringify([
       camera.matrixWorld.elements, camera.projectionMatrix.elements, group.matrixWorld.elements,
       width, height, [...styles], [...(selected ?? [])], [...(hidden ?? [])],

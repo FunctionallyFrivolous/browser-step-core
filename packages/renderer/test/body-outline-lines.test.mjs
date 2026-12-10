@@ -83,3 +83,25 @@ test("outlines follow camera, body transforms, visibility and outline selection"
   assert.equal(outline(group), undefined);
   outlines.dispose();
 });
+
+test("perspective zoom preserves dash lengths and inactive bodies are not tessellated", () => {
+  const { group, outlines } = fixture();
+  const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
+  camera.position.z = 10;
+  outlines.update(camera, 100, 100);
+  assert.equal(outlines.bodies.size, 1);
+  outlines.attach();
+  const distances = Array.from(outline(group).geometry.attributes.instanceDistanceStart.data.array);
+  outlines.detach();
+  camera.position.z = 6;
+  outlines.update(camera, 100, 100);
+  outlines.attach();
+  assert.deepEqual(Array.from(outline(group).geometry.attributes.instanceDistanceStart.data.array), distances);
+  outlines.detach();
+  group.userData.bodyOutlines.get(1).thickness = 0;
+  outlines.update(camera, 100, 100);
+  assert.equal(outlines.bodies.size, 0);
+  outlines.attach();
+  assert.equal(outline(group), undefined);
+  outlines.dispose();
+});
