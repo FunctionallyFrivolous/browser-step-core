@@ -55,14 +55,16 @@ label {
 .opacity-control input,
 .shading-control input,
 .edge-thickness-control input,
-.edge-dash-control input {
+.edge-dash-control input,
+.outline-tuning-control input {
   width: min(240px, 40vw);
 }
 
 .opacity-control output,
 .shading-control output,
 .edge-thickness-control output,
-.edge-dash-control output {
+.edge-dash-control output,
+.outline-tuning-control output {
   min-width: 3em;
 }
 

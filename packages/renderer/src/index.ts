@@ -8,6 +8,12 @@ import { BodySilhouettePass, type BodyOutlineStyle } from "./body-silhouette.ts"
 import { BodyOutlineLines } from "./body-outline-lines.ts";
 import { capturePng, pngOutlineScale } from "./png.ts";
 import type { CameraProjection, StyleState, ViewState } from "@browser-step/core";
+import type { OutlineRedundancyThresholds } from "./outline-redundancy.ts";
+
+export {
+  DEFAULT_OUTLINE_PARALLELISM_DEGREES,
+  DEFAULT_OUTLINE_DISTANCE_MULTIPLIER,
+} from "./outline-redundancy.ts";
 
 export interface TriangleMesh {
   positions: Float32Array;
@@ -1491,6 +1497,7 @@ export function createStepRenderer(
   getBodyOutlineStyle(bodyIndex: number): BodyOutlineStyle | undefined;
   setSelectedOutlines(bodyIndices: readonly number[]): void;
   setBodyOutlineStyle(style: Partial<BodyOutlineStyle>, bodyIndices: readonly number[]): void;
+  setOutlineRedundancyThresholds(thresholds: OutlineRedundancyThresholds): void;
   setStyleState(style: StyleState): void;
   setBackgroundColor(color: number): void;
   setFaceColor(color: number, faceIndices: readonly number[]): void;
@@ -1914,6 +1921,7 @@ export function createStepRenderer(
     getBodyOutlineStyle,
     setSelectedOutlines,
     setBodyOutlineStyle,
+    setOutlineRedundancyThresholds: (thresholds) => outlineLines.setRedundancyThresholds(thresholds),
     fitToView,
     setProjection,
     setOrbitMode,

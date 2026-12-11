@@ -6,6 +6,19 @@ export interface HardEdgeSegment {
   thickness: number;
 }
 
+export const DEFAULT_OUTLINE_PARALLELISM_DEGREES = THREE.MathUtils.radToDeg(Math.asin(0.1));
+export const DEFAULT_OUTLINE_DISTANCE_MULTIPLIER = 1;
+
+export interface OutlineRedundancyThresholds {
+  parallelismDegrees: number;
+  distanceMultiplier: number;
+}
+
+export const DEFAULT_OUTLINE_REDUNDANCY_THRESHOLDS: Readonly<OutlineRedundancyThresholds> = {
+  parallelismDegrees: DEFAULT_OUTLINE_PARALLELISM_DEGREES,
+  distanceMultiplier: DEFAULT_OUTLINE_DISTANCE_MULTIPLIER,
+};
+
 // Segments are in camera space; line widths are in CSS pixels.
 export function visibleOutlineIntervals(
   a: THREE.Vector3,
@@ -14,6 +27,7 @@ export function visibleOutlineIntervals(
   thickness: number,
   camera: THREE.Camera,
   height: number,
+  thresholds: Readonly<OutlineRedundancyThresholds> = DEFAULT_OUTLINE_REDUNDANCY_THRESHOLDS,
 ): Array<[number, number]> {
   const direction = b.clone().sub(a);
   const lengthSq = direction.lengthSq();
@@ -22,12 +36,14 @@ export function visibleOutlineIntervals(
   const scale = Math.abs(camera.projectionMatrix.elements[5]) * height / 2;
   if (!scale || (perspective && (a.z >= 0 || b.z >= 0))) return [[0, 1]];
   const covered: Array<[number, number]> = [];
+  const sinTolerance = Math.sin(THREE.MathUtils.degToRad(thresholds.parallelismDegrees));
   for (const edge of edges) {
     if (perspective && (edge.a.z >= 0 || edge.b.z >= 0)) continue;
     const edgeDirection = edge.b.clone().sub(edge.a);
     const edgeLengthSq = edgeDirection.lengthSq();
-    const dot = direction.dot(edgeDirection);
-    if (!edgeLengthSq || dot * dot < lengthSq * edgeLengthSq * 0.99) continue;
+    if (!edgeLengthSq ||
+        new THREE.Vector3().crossVectors(direction, edgeDirection).lengthSq() >
+          lengthSq * edgeLengthSq * sinTolerance * sinTolerance) continue;
     const start = edge.a.clone().sub(a).dot(direction) / lengthSq;
     const end = edge.b.clone().sub(a).dot(direction) / lengthSq;
     let lo = Math.max(0, Math.min(start, end));
@@ -38,7 +54,7 @@ export function visibleOutlineIntervals(
     const length = Math.sqrt(lengthSq);
     const offset = a.clone().sub(edge.a).addScaledVector(edgeDirection, start / (end - start)).divideScalar(length);
     const delta = direction.clone().addScaledVector(edgeDirection, -1 / (end - start)).divideScalar(length);
-    const radius = (thickness + edge.thickness) / (scale * length);
+    const radius = thresholds.distanceMultiplier * (thickness + edge.thickness) / (scale * length);
     const r0 = perspective ? -radius * (a.z + edge.a.z - edgeDirection.z * start / (end - start)) / 2 : radius;
     const rd = perspective ? -radius * (direction.z + edgeDirection.z / (end - start)) / 2 : 0;
     const qa = delta.lengthSq() - rd * rd;

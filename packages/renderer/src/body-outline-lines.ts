@@ -3,7 +3,12 @@ import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import type { BodyOutlineStyle } from "./body-silhouette.ts";
-import { visibleOutlineIntervals, type HardEdgeSegment } from "./outline-redundancy.ts";
+import {
+  DEFAULT_OUTLINE_REDUNDANCY_THRESHOLDS,
+  visibleOutlineIntervals,
+  type HardEdgeSegment,
+  type OutlineRedundancyThresholds,
+} from "./outline-redundancy.ts";
 
 interface Triangle {
   normal: THREE.Vector3;
@@ -29,6 +34,18 @@ export class BodyOutlineLines {
   private lines: LineSegments2[] = [];
   private meshKey = "";
   private viewKey = "";
+  private thresholds = { ...DEFAULT_OUTLINE_REDUNDANCY_THRESHOLDS };
+
+  setRedundancyThresholds(thresholds: OutlineRedundancyThresholds): void {
+    this.thresholds = {
+      parallelismDegrees: Number.isFinite(thresholds.parallelismDegrees)
+        ? THREE.MathUtils.clamp(thresholds.parallelismDegrees, 0, DEFAULT_OUTLINE_REDUNDANCY_THRESHOLDS.parallelismDegrees * 2)
+        : DEFAULT_OUTLINE_REDUNDANCY_THRESHOLDS.parallelismDegrees,
+      distanceMultiplier: Number.isFinite(thresholds.distanceMultiplier)
+        ? THREE.MathUtils.clamp(thresholds.distanceMultiplier, 0, DEFAULT_OUTLINE_REDUNDANCY_THRESHOLDS.distanceMultiplier * 2)
+        : DEFAULT_OUTLINE_REDUNDANCY_THRESHOLDS.distanceMultiplier,
+    };
+  }
 
   setGroup(group: THREE.Group): void {
     this.dispose();
@@ -74,7 +91,7 @@ export class BodyOutlineLines {
 
     const viewKey = JSON.stringify([
       camera.matrixWorld.elements, camera.projectionMatrix.elements, group.matrixWorld.elements,
-      width, height, [...styles], [...(selected ?? [])], [...(hidden ?? [])],
+      width, height, [...styles], [...(selected ?? [])], [...(hidden ?? [])], this.thresholds,
       hardLines.map((line) => {
         const attribute = line.geometry.getAttribute("instanceStart");
         return [
@@ -148,7 +165,7 @@ export class BodyOutlineLines {
         }
         const intervals = visibleOutlineIntervals(
           a.clone().applyMatrix4(cameraFromGroup), b.clone().applyMatrix4(cameraFromGroup),
-          [...candidates], thickness, camera, height,
+          [...candidates], thickness, camera, height, this.thresholds,
         );
         for (const [start, end] of intervals) {
           positions.push(...a.clone().lerp(b, start).toArray(), ...a.clone().lerp(b, end).toArray());

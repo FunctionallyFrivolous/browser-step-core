@@ -9,6 +9,8 @@ import {
   alignViewToNormal,
   createStepRenderer,
   DEFAULT_BACKGROUND_COLOR,
+  DEFAULT_OUTLINE_DISTANCE_MULTIPLIER,
+  DEFAULT_OUTLINE_PARALLELISM_DEGREES,
   type CameraProjection,
   type OrbitMode,
   type SelectionScope,
@@ -175,6 +177,30 @@ edgeDashValue.value = "Solid";
 edgeDashValue.textContent = edgeDashValue.value;
 edgeDashControl.append("Edge Dash", edgeDashSlider, edgeDashValue);
 
+const outlineTuningControl = document.createElement("fieldset");
+const outlineTuningLegend = document.createElement("legend");
+outlineTuningLegend.textContent = "Outline redundancy tuning (temporary)";
+outlineTuningControl.append(outlineTuningLegend);
+function createOutlineTuningSlider(label: string, defaultValue: number, unit: string) {
+  const control = document.createElement("label");
+  control.className = "outline-tuning-control";
+  const slider = document.createElement("input");
+  slider.type = "range";
+  slider.min = "0";
+  slider.max = String(defaultValue * 2);
+  slider.step = "any";
+  slider.value = String(defaultValue);
+  slider.setAttribute("aria-label", label);
+  const output = document.createElement("output");
+  const update = () => { output.textContent = `${Number(slider.value).toFixed(2)}${unit}`; };
+  update();
+  control.append(label, slider, output);
+  outlineTuningControl.append(control);
+  return { slider, update };
+}
+const parallelismTuning = createOutlineTuningSlider("Parallelism tolerance", DEFAULT_OUTLINE_PARALLELISM_DEGREES, "°");
+const distanceTuning = createOutlineTuningSlider("Distance tolerance", DEFAULT_OUTLINE_DISTANCE_MULTIPLIER, "× line widths");
+
 const edgeGroupSelect = document.createElement("select");
 edgeGroupSelect.setAttribute("aria-label", "Select edge group");
 for (const [value, label] of [
@@ -242,6 +268,7 @@ controls.append(
   opacityControl,
   edgeThicknessControl,
   edgeDashControl,
+  outlineTuningControl,
   projectionSelect,
   orbitModeControl,
   lightingControl,
@@ -582,6 +609,15 @@ edgeDashSlider.addEventListener("input", () => {
   if (!selectedEdgeGroup && faces.length === 0 && edges.length === 0) globalEdgeDashSize = size;
   updateEdgeDashControl();
 });
+for (const tuning of [parallelismTuning, distanceTuning]) {
+  tuning.slider.addEventListener("input", () => {
+    tuning.update();
+    renderer.setOutlineRedundancyThresholds({
+      parallelismDegrees: Number(parallelismTuning.slider.value),
+      distanceMultiplier: Number(distanceTuning.slider.value),
+    });
+  });
+}
 function selectEdgeGroup(group: "hard" | "soft" | "outline"): void {
   const targetBodies = getEdgeGroupBodies(getVisibleBodyIndices(), getSelectedBodyIndices());
   const targetFaces = targetBodies.flatMap((bodyIndex) => bodyFaces.get(bodyIndex) ?? []);

@@ -5,7 +5,10 @@ import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { BodyOutlineLines } from "../src/body-outline-lines.ts";
-import { visibleOutlineIntervals } from "../src/outline-redundancy.ts";
+import {
+  DEFAULT_OUTLINE_REDUNDANCY_THRESHOLDS,
+  visibleOutlineIntervals,
+} from "../src/outline-redundancy.ts";
 import { createGeometryGroup, setGeometryGroupBodyOutlineStyle, setGeometryGroupEdgeThickness } from "../src/index.ts";
 
 function fixture() {
@@ -191,6 +194,66 @@ test("perspective distance tolerance changes with depth and zoom", () => {
   camera.zoom = 2;
   camera.updateProjectionMatrix();
   assert.deepEqual(visibleOutlineIntervals(a, b, [edge], 2, camera, 1000), [[0, 1]]);
+});
+
+test("tunable tolerances include zero, existing defaults and twice the defaults", () => {
+  const camera = new THREE.OrthographicCamera(-5, 5, 5, -5, 0.1, 100);
+  const a = new THREE.Vector3(0, 0, -10);
+  const b = new THREE.Vector3(10, 0, -10);
+  const edge = (angle, distance = 0) => {
+    const tangent = Math.tan(THREE.MathUtils.degToRad(angle));
+    return {
+      a: new THREE.Vector3(0, distance - 5 * tangent, -10),
+      b: new THREE.Vector3(10, distance + 5 * tangent, -10),
+      thickness: 2,
+    };
+  };
+  const visible = (segment, parallelismDegrees, distanceMultiplier) => visibleOutlineIntervals(
+    a, b, [segment], 2, camera, 1000, { parallelismDegrees, distanceMultiplier },
+  );
+  const angle = DEFAULT_OUTLINE_REDUNDANCY_THRESHOLDS.parallelismDegrees;
+  assert.deepEqual(visible(edge(0), 0, 0), []);
+  assert.deepEqual(visible(edge(1), 0, 2), [[0, 1]]);
+  assert.notDeepEqual(visible(edge(4), angle, 2), [[0, 1]]);
+  assert.deepEqual(visible(edge(8), angle, 2), [[0, 1]]);
+  assert.notDeepEqual(visible(edge(8), 2 * angle, 2), [[0, 1]]);
+  assert.deepEqual(visible(edge(12), 2 * angle, 2), [[0, 1]]);
+  assert.deepEqual(visible(edge(0, 0.01), angle, 0), [[0, 1]]);
+  assert.deepEqual(visible(edge(0, 0.05), angle, 1), [[0, 1]]);
+  assert.deepEqual(visible(edge(0, 0.05), angle, 2), []);
+});
+
+test("threshold changes refresh cached outlines and persist when a model is replaced", () => {
+  const group = new THREE.Group();
+  group.userData.bodyOutlines = new Map([[1, { color: 0, thickness: 2, dashSize: 0 }]]);
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(4, 2), new THREE.MeshBasicMaterial());
+  Object.assign(face.userData, { bodyIndex: 1, faceIndex: 10 });
+  group.add(face);
+  const edge = new LineSegments2(
+    new LineSegmentsGeometry().setPositions([-1, 1.05, 0, 1, 1.05, 0]),
+    new LineMaterial({ linewidth: 2 }),
+  );
+  Object.assign(edge.userData, { isEdgeLine: true, bodyIndex: 1, faceIndices: [10] });
+  group.add(edge);
+  const camera = new THREE.OrthographicCamera(-4, 4, 4, -4, 0.1, 100);
+  camera.position.z = 10;
+  const outlines = new BodyOutlineLines();
+  outlines.setGroup(group);
+  const count = () => {
+    outlines.update(camera, 800, 800);
+    outlines.attach();
+    const count = outline(group).geometry.instanceCount;
+    outlines.detach();
+    return count;
+  };
+  assert.equal(count(), 4);
+  outlines.setRedundancyThresholds({ parallelismDegrees: 0, distanceMultiplier: 2 });
+  assert.equal(count(), 5);
+  outlines.setGroup(group);
+  assert.equal(count(), 5);
+  outlines.setRedundancyThresholds({ parallelismDegrees: 0, distanceMultiplier: 0 });
+  assert.equal(count(), 4);
+  outlines.dispose();
 });
 
 test("production topological and fallback boundaries react to edge visibility", () => {
