@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three";
+import { LineMaterial } from "three/addons/lines/LineMaterial.js";
+import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
+import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { BodyOutlineLines } from "../src/body-outline-lines.ts";
+import { visibleOutlineIntervals } from "../src/outline-redundancy.ts";
+import { createGeometryGroup, setGeometryGroupBodyOutlineStyle, setGeometryGroupEdgeThickness } from "../src/index.ts";
 
 function fixture() {
   const group = new THREE.Group();
@@ -104,4 +109,118 @@ test("perspective zoom preserves dash lengths and inactive bodies are not tessel
   outlines.attach();
   assert.equal(outline(group), undefined);
   outlines.dispose();
+});
+
+test("hard edges suppress only matching outline portions and retain dash phase", () => {
+  const group = new THREE.Group();
+  group.userData.bodyOutlines = new Map([[1, { color: 0, thickness: 2, dashSize: 1 }]]);
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(4, 2), new THREE.MeshBasicMaterial());
+  face.userData.bodyIndex = 1;
+  face.userData.faceIndex = 10;
+  group.add(face);
+  const edge = new LineSegments2(
+    new LineSegmentsGeometry().setPositions([-1, 1, 0, 1, 1, 0]),
+    new LineMaterial({ linewidth: 2 }),
+  );
+  Object.assign(edge.userData, { isEdgeLine: true, bodyIndex: 1, faceIndices: [10] });
+  group.add(edge);
+  const camera = new THREE.OrthographicCamera(-4, 4, 4, -4, 0.1, 100);
+  camera.position.z = 10;
+  const outlines = new BodyOutlineLines();
+  outlines.setGroup(group);
+  const top = () => {
+    outlines.update(camera, 800, 800);
+    outlines.attach();
+    const line = outline(group);
+    const data = line.geometry.attributes.instanceStart.data.array;
+    const distances = line.geometry.attributes.instanceDistanceStart.data.array;
+    const result = [];
+    for (let i = 0; i < data.length; i += 6) {
+      if (data[i + 1] === 1 && data[i + 4] === 1) {
+        result.push([data[i], data[i + 3], distances[i / 3], distances[i / 3 + 1]]);
+      }
+    }
+    outlines.detach();
+    return result;
+  };
+  assert.deepEqual(top(), [[2, 1, 8, 9], [-1, -2, 11, 12]]);
+  edge.userData.faceIndices = [11];
+  assert.deepEqual(top(), [[2, -2, 8, 12]]);
+  edge.userData.faceIndices = [10];
+  edge.visible = false;
+  assert.deepEqual(top(), [[2, -2, 8, 12]]);
+  edge.visible = true;
+  edge.userData.isSmoothEdge = true;
+  assert.deepEqual(top(), [[2, -2, 8, 12]]);
+  edge.userData.isSmoothEdge = false;
+  edge.material.linewidth = 0;
+  assert.deepEqual(top(), [[2, -2, 8, 12]]);
+  outlines.dispose();
+});
+
+test("redundancy respects distance, orientation, depth, and multiple edge segments", () => {
+  const camera = new THREE.OrthographicCamera(-5, 5, 5, -5, 0.1, 100);
+  const a = new THREE.Vector3(0, 0, -10);
+  const b = new THREE.Vector3(10, 0, -10);
+  const segment = (x1, y1, z1, x2, y2, z2) => ({
+    a: new THREE.Vector3(x1, y1, z1),
+    b: new THREE.Vector3(x2, y2, z2),
+    thickness: 2,
+  });
+  const visible = (edges) => visibleOutlineIntervals(a, b, edges, 2, camera, 1000);
+  assert.deepEqual(visible([segment(2, 0.03, -10, 8, 0.03, -10)]), [[0, 0.2], [0.8, 1]]);
+  assert.deepEqual(visible([segment(2, 0.05, -10, 8, 0.05, -10)]), [[0, 1]]);
+  assert.deepEqual(visible([segment(2, 0, -11, 8, 0, -11)]), [[0, 1]]);
+  assert.deepEqual(visible([segment(5, -1, -10, 5, 1, -10)]), [[0, 1]]);
+  assert.deepEqual(visible([
+    segment(0, 0, -10, 4, 0, -10),
+    segment(3, 0, -10, 7, 0, -10),
+    segment(8, 0, -10, 10, 0, -10),
+  ]), [[0.7, 0.8]]);
+  const tapered = visible([segment(2, 0.01, -10, 8, 0.07, -10)]);
+  assert.ok(Math.abs(tapered[0][1] - 0.2) < 1e-10);
+  assert.ok(Math.abs(tapered[1][0] - 0.5) < 1e-10);
+});
+
+test("perspective distance tolerance changes with depth and zoom", () => {
+  const camera = new THREE.PerspectiveCamera(90, 1, 0.1, 100);
+  const a = new THREE.Vector3(0, 0, -10);
+  const b = new THREE.Vector3(2, 0, -10);
+  const edge = { a: new THREE.Vector3(0, 0.05, -10), b: new THREE.Vector3(2, 0.05, -10), thickness: 2 };
+  assert.deepEqual(visibleOutlineIntervals(a, b, [edge], 2, camera, 1000), []);
+  camera.zoom = 2;
+  camera.updateProjectionMatrix();
+  assert.deepEqual(visibleOutlineIntervals(a, b, [edge], 2, camera, 1000), [[0, 1]]);
+});
+
+test("production topological and fallback boundaries react to edge visibility", () => {
+  for (const topological of [false, true]) {
+    const mesh = {
+      faceIndex: 4, bodyIndex: 1,
+      positions: new Float32Array([0, 0, 0, 2, 0, 0, 0, 2, 0]),
+      indices: new Uint32Array([0, 1, 2]),
+      ...(topological ? { edges: [{ edgeIndex: 8, positions: new Float32Array([0, 0, 0, 2, 0, 0]) }] } : {}),
+    };
+    const group = createGeometryGroup([mesh]);
+    group.position.set(1, 2, 3);
+    group.rotation.z = 0.3;
+    setGeometryGroupBodyOutlineStyle(group, { thickness: 2 }, [1]);
+    const camera = new THREE.OrthographicCamera(-5, 5, 5, -5, 0.1, 100);
+    camera.position.z = 10;
+    const outlines = new BodyOutlineLines();
+    outlines.setGroup(group);
+    const count = () => {
+      outlines.update(camera, 500, 500);
+      outlines.attach();
+      const result = outline(group)?.geometry.instanceCount ?? 0;
+      outlines.detach();
+      return result;
+    };
+    assert.equal(count(), topological ? 2 : 0);
+    setGeometryGroupEdgeThickness(group, 0);
+    assert.equal(count(), 3);
+    setGeometryGroupEdgeThickness(group, 1);
+    assert.equal(count(), topological ? 2 : 0);
+    outlines.dispose();
+  }
 });

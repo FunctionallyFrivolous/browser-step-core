@@ -3,10 +3,12 @@ import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import type { BodyOutlineStyle } from "./body-silhouette.ts";
+import { visibleOutlineIntervals, type HardEdgeSegment } from "./outline-redundancy.ts";
 
 interface Triangle {
   normal: THREE.Vector3;
   point: THREE.Vector3;
+  faceIndex: number;
 }
 
 interface Edge {
@@ -52,9 +54,13 @@ export class BodyOutlineLines {
       return;
     }
     const faces: THREE.Mesh[] = [];
+    const hardLines: LineSegments2[] = [];
     group.traverse((object) => {
       if (object instanceof THREE.Mesh && !object.userData.isEdgeLine &&
           active.has(object.userData.bodyIndex)) faces.push(object);
+      if (object instanceof LineSegments2 && object.userData.isEdgeLine &&
+          !object.userData.isBodyOutline && !object.userData.isSelectionHighlight &&
+          !object.userData.isSmoothEdge && active.has(object.userData.bodyIndex)) hardLines.push(object);
     });
     const inverse = group.matrixWorld.clone().invert();
     const meshKey = JSON.stringify(faces.map((face) => [
@@ -69,6 +75,14 @@ export class BodyOutlineLines {
     const viewKey = JSON.stringify([
       camera.matrixWorld.elements, camera.projectionMatrix.elements, group.matrixWorld.elements,
       width, height, [...styles], [...(selected ?? [])], [...(hidden ?? [])],
+      hardLines.map((line) => {
+        const attribute = line.geometry.getAttribute("instanceStart");
+        return [
+          line.uuid, line.visible, line.matrixWorld.elements, (line.material as LineMaterial).linewidth,
+          line.userData.faceIndex, line.userData.faceIndices,
+          attribute instanceof THREE.InterleavedBufferAttribute ? attribute.data.version : attribute?.version,
+        ];
+      }),
     ]);
     if (viewKey === this.viewKey) return;
     this.clearLines();
@@ -77,6 +91,31 @@ export class BodyOutlineLines {
     const eye = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld).applyMatrix4(inverse);
     const direction = new THREE.Vector3(0, 0, 1)
       .transformDirection(camera.matrixWorld).transformDirection(inverse);
+    const cameraFromGroup = new THREE.Matrix4().multiplyMatrices(camera.matrixWorldInverse, group.matrixWorld);
+    const hardEdges = new Map<string, HardEdgeSegment[]>();
+    for (const line of hardLines) {
+      const thickness = (line.material as LineMaterial).linewidth;
+      if (!line.visible || thickness <= 0) continue;
+      const start = line.geometry.getAttribute("instanceStart");
+      const end = line.geometry.getAttribute("instanceEnd");
+      if (!start || !end) continue;
+      const transform = new THREE.Matrix4().multiplyMatrices(camera.matrixWorldInverse, line.matrixWorld);
+      const faceIndices: number[] = line.userData.faceIndices ?? [line.userData.faceIndex];
+      for (let i = 0; i < start.count; i++) {
+        const segment = {
+          a: new THREE.Vector3().fromBufferAttribute(start, i).applyMatrix4(transform),
+          b: new THREE.Vector3().fromBufferAttribute(end, i).applyMatrix4(transform),
+          thickness,
+        };
+        for (const faceIndex of faceIndices) {
+          if (typeof faceIndex !== "number") continue;
+          const key = `${line.userData.bodyIndex}:${faceIndex}`;
+          const list = hardEdges.get(key) ?? [];
+          list.push(segment);
+          hardEdges.set(key, list);
+        }
+      }
+    }
 
     for (const [bodyIndex, body] of this.bodies) {
       const style = styles.get(bodyIndex);
@@ -93,7 +132,31 @@ export class BodyOutlineLines {
         }
         return front && back;
       });
-      const { positions, distances } = this.chainEdges(body.vertices, silhouette);
+      const chained = this.chainEdges(body.vertices, silhouette);
+      const positions: number[] = [];
+      const distances: number[] = [];
+      const thickness = isSelected ? Math.min(Math.max(1, style.thickness * 1.5), 3) : style.thickness;
+      chained.edges.forEach((edge, index) => {
+        const offset = index * 6;
+        const a = new THREE.Vector3().fromArray(chained.positions, offset);
+        const b = new THREE.Vector3().fromArray(chained.positions, offset + 3);
+        const candidates = new Set<HardEdgeSegment>();
+        for (const triangle of edge.triangles) {
+          for (const candidate of hardEdges.get(`${bodyIndex}:${triangle.faceIndex}`) ?? []) {
+            candidates.add(candidate);
+          }
+        }
+        const intervals = visibleOutlineIntervals(
+          a.clone().applyMatrix4(cameraFromGroup), b.clone().applyMatrix4(cameraFromGroup),
+          [...candidates], thickness, camera, height,
+        );
+        for (const [start, end] of intervals) {
+          positions.push(...a.clone().lerp(b, start).toArray(), ...a.clone().lerp(b, end).toArray());
+          const d0 = chained.distances[index * 2];
+          const length = chained.distances[index * 2 + 1] - d0;
+          distances.push(d0 + start * length, d0 + end * length);
+        }
+      });
       if (!positions.length) continue;
       const geometry = new LineSegmentsGeometry().setPositions(positions);
       const buffer = new THREE.InstancedInterleavedBuffer(new Float32Array(distances), 2, 1);
@@ -101,7 +164,7 @@ export class BodyOutlineLines {
       geometry.setAttribute("instanceDistanceEnd", new THREE.InterleavedBufferAttribute(buffer, 1, 1));
       const material = new LineMaterial({
         color: isSelected ? 0xff0000 : style.color,
-        linewidth: isSelected ? Math.min(Math.max(1, style.thickness * 1.5), 3) : style.thickness,
+        linewidth: thickness,
         dashed: !isSelected && style.dashSize > 0,
         dashSize: style.dashSize,
         gapSize: style.dashSize,
@@ -188,7 +251,7 @@ export class BodyOutlineLines {
         const normal = new THREE.Vector3().subVectors(body.vertices[b], point)
           .cross(new THREE.Vector3().subVectors(body.vertices[c], point));
         if (normal.lengthSq() === 0) continue;
-        const triangle = { point, normal };
+        const triangle = { point, normal, faceIndex: face.userData.faceIndex as number };
         for (const [u, v] of [[a, b], [b, c], [c, a]]) {
           const key = u < v ? `${u},${v}` : `${v},${u}`;
           let edge = edges.get(key);
@@ -204,7 +267,7 @@ export class BodyOutlineLines {
     return result;
   }
 
-  private chainEdges(vertices: THREE.Vector3[], edges: Edge[]): { positions: number[]; distances: number[] } {
+  private chainEdges(vertices: THREE.Vector3[], edges: Edge[]): { positions: number[]; distances: number[]; edges: Edge[] } {
     const adjacency = new Map<number, number[]>();
     edges.forEach((edge, index) => {
       for (const vertex of [edge.a, edge.b]) {
@@ -215,6 +278,7 @@ export class BodyOutlineLines {
     });
     const positions: number[] = [];
     const distances: number[] = [];
+    const orderedEdges: Edge[] = [];
     const visited = new Uint8Array(edges.length);
     const walk = (start: number, first: number) => {
       let vertex = start;
@@ -223,6 +287,7 @@ export class BodyOutlineLines {
       while (!visited[current]) {
         visited[current] = 1;
         const edge = edges[current];
+        orderedEdges.push(edge);
         const next = edge.a === vertex ? edge.b : edge.a;
         const a = vertices[vertex];
         const b = vertices[next];
@@ -242,6 +307,6 @@ export class BodyOutlineLines {
       if (incident.length !== 2) for (const index of incident) if (!visited[index]) walk(vertex, index);
     }
     edges.forEach((edge, index) => { if (!visited[index]) walk(edge.a, index); });
-    return { positions, distances };
+    return { positions, distances, edges: orderedEdges };
   }
 }
