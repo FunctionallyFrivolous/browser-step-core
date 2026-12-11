@@ -7,6 +7,7 @@ import type { BodyOutlineStyle } from "./body-silhouette.ts";
 interface Triangle {
   normal: THREE.Vector3;
   point: THREE.Vector3;
+  face: THREE.Mesh;
 }
 
 interface Edge {
@@ -39,10 +40,13 @@ export class BodyOutlineLines {
     group.updateWorldMatrix(true, true);
     camera.updateWorldMatrix(true, false);
     const styles = group.userData.bodyOutlines as Map<number, BodyOutlineStyle>;
+    const silhouetteStyles = (group.userData.bodySilhouettes as Map<number, BodyOutlineStyle> | undefined) ?? styles;
     const selected = group.userData.selectedOutlines as Set<number> | undefined;
+    const selectedSilhouettes = group.userData.selectedSilhouettes as Set<number> | undefined;
     const hidden = group.userData.hiddenBodies as Set<number> | undefined;
     const active = new Set([...styles].filter(([index, style]) =>
-      !hidden?.has(index) && (style.thickness > 0 || selected?.has(index)),
+      !hidden?.has(index) && (style.thickness > 0 || (silhouetteStyles.get(index)?.thickness ?? 0) > 0 ||
+        selected?.has(index) || selectedSilhouettes?.has(index)),
     ).map(([index]) => index));
     if (!active.size) {
       this.clearLines();
@@ -68,7 +72,8 @@ export class BodyOutlineLines {
 
     const viewKey = JSON.stringify([
       camera.matrixWorld.elements, camera.projectionMatrix.elements, group.matrixWorld.elements,
-      width, height, [...styles], [...(selected ?? [])], [...(hidden ?? [])],
+      width, height, [...styles], [...silhouetteStyles], [...(selected ?? [])],
+      [...(selectedSilhouettes ?? [])], [...(hidden ?? [])],
     ]);
     if (viewKey === this.viewKey) return;
     this.clearLines();
@@ -79,46 +84,67 @@ export class BodyOutlineLines {
       .transformDirection(camera.matrixWorld).transformDirection(inverse);
 
     for (const [bodyIndex, body] of this.bodies) {
-      const style = styles.get(bodyIndex);
-      const isSelected = selected?.has(bodyIndex) ?? false;
-      if (!style || hidden?.has(bodyIndex) || (!isSelected && style.thickness <= 0)) continue;
-      const silhouette = body.edges.filter((edge) => {
-        if (edge.triangles.length === 1) return true;
+      const outlineStyle = styles.get(bodyIndex);
+      const silhouetteStyle = silhouetteStyles.get(bodyIndex) ?? outlineStyle;
+      if (!outlineStyle || !silhouetteStyle || hidden?.has(bodyIndex)) continue;
+      const outlineEdges: Edge[] = [];
+      const silhouetteEdges: Edge[] = [];
+      const allEdges: Edge[] = [];
+      for (const edge of body.edges) {
         let front = false;
         let back = false;
+        const faceSides = new Map<THREE.Mesh, number>();
         for (const triangle of edge.triangles) {
           const view = perspective ? eye.clone().sub(triangle.point) : direction;
-          if (triangle.normal.dot(view) > 0) front = true;
+          const side = triangle.normal.dot(view) > 0 ? 1 : 2;
+          if (side === 1) front = true;
           else back = true;
+          faceSides.set(triangle.face, (faceSides.get(triangle.face) ?? 0) | side);
         }
-        return front && back;
-      });
-      const { positions, distances } = this.chainEdges(body.vertices, silhouette);
-      if (!positions.length) continue;
-      const geometry = new LineSegmentsGeometry().setPositions(positions);
-      const buffer = new THREE.InstancedInterleavedBuffer(new Float32Array(distances), 2, 1);
-      geometry.setAttribute("instanceDistanceStart", new THREE.InterleavedBufferAttribute(buffer, 1, 0));
-      geometry.setAttribute("instanceDistanceEnd", new THREE.InterleavedBufferAttribute(buffer, 1, 1));
-      const material = new LineMaterial({
-        color: isSelected ? 0xff0000 : style.color,
-        linewidth: isSelected ? Math.min(Math.max(1, style.thickness * 1.5), 3) : style.thickness,
-        dashed: !isSelected && style.dashSize > 0,
-        dashSize: style.dashSize,
-        gapSize: style.dashSize,
-        depthTest: !isSelected,
-        depthWrite: !isSelected,
-        transparent: isSelected,
-      });
-      material.resolution.set(width, height);
-      const line = new LineSegments2(geometry, material);
-      line.userData.isEdgeLine = true;
-      line.userData.isBodyOutline = true;
-      line.userData.bodyIndex = bodyIndex;
-      line.userData.isSelectionHighlight = isSelected;
-      if (isSelected) line.layers.set(1);
-      line.renderOrder = isSelected ? 2 : 0;
-      line.frustumCulled = false;
-      this.lines.push(line);
+        if (edge.triangles.length !== 1 && !(front && back)) continue;
+        allEdges.push(edge);
+        if ([...faceSides.values()].some((sides) => sides === 3)) silhouetteEdges.push(edge);
+        else outlineEdges.push(edge);
+      }
+      const outlineSelected = selected?.has(bodyIndex) ?? false;
+      const silhouetteSelected = outlineSelected || (selectedSilhouettes?.has(bodyIndex) ?? false);
+      const sameStyle = outlineStyle.color === silhouetteStyle.color &&
+        outlineStyle.thickness === silhouetteStyle.thickness && outlineStyle.dashSize === silhouetteStyle.dashSize;
+      const batches = sameStyle && outlineSelected === silhouetteSelected
+        ? [{ edges: allEdges, style: outlineStyle, isSelected: outlineSelected }]
+        : [
+          { edges: outlineEdges, style: outlineStyle, isSelected: outlineSelected },
+          { edges: silhouetteEdges, style: silhouetteStyle, isSelected: silhouetteSelected },
+        ];
+      for (const { edges, style, isSelected } of batches) {
+        if (!isSelected && style.thickness <= 0) continue;
+        const { positions, distances } = this.chainEdges(body.vertices, edges);
+        if (!positions.length) continue;
+        const geometry = new LineSegmentsGeometry().setPositions(positions);
+        const buffer = new THREE.InstancedInterleavedBuffer(new Float32Array(distances), 2, 1);
+        geometry.setAttribute("instanceDistanceStart", new THREE.InterleavedBufferAttribute(buffer, 1, 0));
+        geometry.setAttribute("instanceDistanceEnd", new THREE.InterleavedBufferAttribute(buffer, 1, 1));
+        const material = new LineMaterial({
+          color: isSelected ? 0xff0000 : style.color,
+          linewidth: isSelected ? Math.min(Math.max(1, style.thickness * 1.5), 3) : style.thickness,
+          dashed: !isSelected && style.dashSize > 0,
+          dashSize: style.dashSize,
+          gapSize: style.dashSize,
+          depthTest: !isSelected,
+          depthWrite: !isSelected,
+          transparent: isSelected,
+        });
+        material.resolution.set(width, height);
+        const line = new LineSegments2(geometry, material);
+        line.userData.isEdgeLine = true;
+        line.userData.isBodyOutline = true;
+        line.userData.bodyIndex = bodyIndex;
+        line.userData.isSelectionHighlight = isSelected;
+        if (isSelected) line.layers.set(1);
+        line.renderOrder = isSelected ? 2 : 0;
+        line.frustumCulled = false;
+        this.lines.push(line);
+      }
     }
   }
 
@@ -188,7 +214,7 @@ export class BodyOutlineLines {
         const normal = new THREE.Vector3().subVectors(body.vertices[b], point)
           .cross(new THREE.Vector3().subVectors(body.vertices[c], point));
         if (normal.lengthSq() === 0) continue;
-        const triangle = { point, normal };
+        const triangle = { point, normal, face };
         for (const [u, v] of [[a, b], [b, c], [c, a]]) {
           const key = u < v ? `${u},${v}` : `${v},${u}`;
           let edge = edges.get(key);

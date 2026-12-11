@@ -105,3 +105,59 @@ test("perspective zoom preserves dash lengths and inactive bodies are not tessel
   assert.equal(outline(group), undefined);
   outlines.dispose();
 });
+
+test("silhouettes are contours within one face, not open or shared face boundaries", () => {
+  const group = new THREE.Group();
+  group.userData.bodyOutlines = new Map([[1, { color: 0x123456, thickness: 1, dashSize: 0 }]]);
+  group.userData.bodySilhouettes = new Map([[1, { color: 0xabcdef, thickness: 2, dashSize: 0.5 }]]);
+  const positions = [0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, -1];
+  const mesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0 }));
+  mesh.geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  mesh.userData.bodyIndex = 1;
+  group.add(mesh);
+  const camera = new THREE.OrthographicCamera(-4, 4, 4, -4, 0.1, 100);
+  camera.position.z = 10;
+  const outlines = new BodyOutlineLines();
+  outlines.setGroup(group);
+  const lines = () => group.children.filter((child) => child.userData.isBodyOutline);
+
+  outlines.update(camera, 100, 100);
+  outlines.attach();
+  assert.equal(lines().length, 2);
+  const silhouette = lines().find((line) => line.material.color.getHex() === 0xabcdef);
+  assert.equal(silhouette.geometry.instanceCount, 1);
+  assert.equal(silhouette.material.linewidth, 2);
+  assert.equal(silhouette.material.dashSize, 0.5);
+  assert.equal(silhouette.material.depthTest, true);
+  assert.equal(lines().find((line) => line !== silhouette).geometry.instanceCount, 4);
+  outlines.detach();
+
+  group.userData.selectedSilhouettes = new Set([1]);
+  outlines.update(camera, 100, 100);
+  outlines.attach();
+  assert.equal(lines().find((line) => line.userData.isSelectionHighlight).geometry.instanceCount, 1);
+  assert.equal(lines().find((line) => !line.userData.isSelectionHighlight).geometry.instanceCount, 4);
+  outlines.detach();
+
+  camera.position.set(10, 0, 0);
+  camera.lookAt(0, 0, 0);
+  outlines.update(camera, 100, 100);
+  outlines.attach();
+  assert.equal(lines().some((line) => line.userData.isSelectionHighlight), false);
+  outlines.detach();
+
+  group.remove(mesh);
+  for (let i = 0; i < 2; i++) {
+    const face = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial());
+    face.geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions.slice(i * 9, i * 9 + 9), 3));
+    face.userData.bodyIndex = 1;
+    group.add(face);
+  }
+  camera.position.set(0, 0, 10);
+  camera.lookAt(0, 0, 0);
+  outlines.update(camera, 100, 100);
+  outlines.attach();
+  assert.equal(lines().some((line) => line.userData.isSelectionHighlight), false);
+  assert.equal(lines()[0].geometry.instanceCount, 5);
+  outlines.dispose();
+});
