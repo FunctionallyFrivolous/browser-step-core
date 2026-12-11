@@ -495,7 +495,7 @@ export function createGeometryGroup(
     const bodyIndex = mesh.bodyIndex ?? mesh.faceIndex;
     if (!outlines.has(bodyIndex)) {
       outlines.set(bodyIndex, { ...DEFAULT_BODY_OUTLINE_STYLE });
-      silhouettes.set(bodyIndex, { ...DEFAULT_BODY_OUTLINE_STYLE });
+      silhouettes.set(bodyIndex, { ...DEFAULT_BODY_OUTLINE_STYLE, thickness: clampedEdgeThickness });
     }
 
     const material = createFaceMaterial(shadingMode, FACE_COLOR, opacity);

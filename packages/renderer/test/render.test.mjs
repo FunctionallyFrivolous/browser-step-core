@@ -1945,6 +1945,8 @@ test("silhouette styles are a separately selectable subset of body outlines", ()
     { faceIndex: 0, bodyIndex: 1, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) },
     { faceIndex: 1, bodyIndex: 2, positions: new Float32Array([0, 0, 1, 1, 0, 1, 0, 1, 1]), indices: new Uint32Array([0, 1, 2]) },
   ]);
+  assert.deepEqual(getGeometryGroupBodyOutlineStyle(group, 1, true), { color: 0, thickness: 1, dashSize: 0 });
+  assert.deepEqual(getGeometryGroupBodyOutlineStyle(group, 2, true), { color: 0, thickness: 1, dashSize: 0 });
   setGeometryGroupBodyOutlineStyle(group, { color: 0x123456, thickness: 2 }, [1, 2]);
   assert.deepEqual(getGeometryGroupBodyOutlineStyle(group, 1, true), { color: 0x123456, thickness: 2, dashSize: 0 });
   setGeometryGroupBodyOutlineStyle(group, { color: 0xabcdef, dashSize: 3 }, [1], true);
