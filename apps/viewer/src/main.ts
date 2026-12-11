@@ -16,6 +16,7 @@ import {
 import { defaultSample, sampleModels } from "@browser-step/samples";
 import { updateEdgeStyleControls, updateFaceStyleControls } from "./selection-style";
 import { getContourStyleTargets, getEdgeGroup, getEdgeGroupBodies } from "./edge-groups";
+import { snapshotCommand } from "./history";
 
 const app = document.querySelector<HTMLDivElement>("#app");
 
@@ -79,6 +80,15 @@ const hideBodiesButton = document.createElement("button");
 hideBodiesButton.type = "button";
 hideBodiesButton.textContent = "Hide Bodies";
 hideBodiesButton.disabled = true;
+
+const undoButton = document.createElement("button");
+undoButton.type = "button";
+undoButton.textContent = "Undo";
+undoButton.disabled = true;
+const redoButton = document.createElement("button");
+redoButton.type = "button";
+redoButton.textContent = "Redo";
+redoButton.disabled = true;
 
 const projectionSelect = document.createElement("select");
 projectionSelect.setAttribute("aria-label", "Camera projection");
@@ -235,6 +245,8 @@ controls.className = "controls";
 controls.append(
   fileInput,
   sampleSelect,
+  undoButton,
+  redoButton,
   selectionScopeControl,
   hideBodiesButton,
   faceColorControl,
@@ -283,6 +295,7 @@ const renderer = createStepRenderer(viewport, (faceIndex, bodyIndex, edgeIndex) 
     return;
   }
 
+  recordSelection(() => {
   if (selectionScope === "edge") {
     if (edgeIndex === undefined) {
       clearSelection();
@@ -319,6 +332,7 @@ const renderer = createStepRenderer(viewport, (faceIndex, bodyIndex, edgeIndex) 
     selection.toggleAll(faces);
     if (!shouldDeselect) updateSelectedFaceControls(faceIndex);
   }
+  });
 }, (state) => {
   updatingViewFromRenderer = true;
   try {
@@ -365,6 +379,119 @@ const styleControls = {
   edgeDash: edgeDashSlider,
   edgeDashValue,
 };
+
+const historyControls = [
+  faceColorInput, opacitySlider, opacityValue, edgeColorInput, edgeThicknessSlider,
+  edgeThicknessValue, edgeDashSlider, edgeDashValue, shadingSlider, shadingValue,
+];
+let controlValues = historyControls.map((control) => [control.value, control.textContent ?? ""]);
+
+function syncControlValues(): void {
+  controlValues = historyControls.map((control) => [control.value, control.textContent ?? ""]);
+}
+
+function restoreControlValues(values: string[][]): void {
+  values.forEach(([value, text], index) => {
+    historyControls[index].value = value;
+    historyControls[index].textContent = text;
+  });
+  syncControlValues();
+}
+
+function updateHistoryButtons(): void {
+  undoButton.disabled = !commandManager.canUndo;
+  redoButton.disabled = !commandManager.canRedo;
+}
+
+function record<T>(capture: () => T, restore: (state: T) => void, change: () => void): void {
+  void commandManager.execute(snapshotCommand(capture, restore, () => {
+    change();
+    syncControlValues();
+  })).then(updateHistoryButtons).catch((error: unknown) => {
+    status.textContent = error instanceof Error ? error.message : "The action failed.";
+  });
+}
+
+function captureSelection() {
+  return {
+    faces: selection.selectedFaces,
+    edges: [...selectedEdgeIndices],
+    outlines: [...selectedOutlineIndices],
+    group: selectedEdgeGroup,
+    scope: selectionScope,
+    hidden: [...hiddenBodies],
+    controls: controlValues.map((value) => [...value]),
+  };
+}
+
+function restoreSelection(state: ReturnType<typeof captureSelection>): void {
+  selectionScope = state.scope;
+  selectionScopeControl.querySelector<HTMLInputElement>(`input[value="${state.scope}"]`)!.checked = true;
+  tangentToggle.disabled = state.scope === "object";
+  renderer.setSelectionScope(state.scope);
+  hiddenBodies = new Set(state.hidden);
+  renderer.setHiddenBodies(state.hidden);
+  selectedEdgeGroup = state.group;
+  edgeGroupSelect.value = state.group ?? "";
+  selectedOutlineIndices = [...state.outlines];
+  renderer.setSelectedOutlines(state.group === "outline" ? state.outlines : []);
+  renderer.setSelectedOutlines(state.group === "silhouette" ? state.outlines : [], true);
+  selectedEdgeIndices.clear();
+  for (const index of state.edges) selectedEdgeIndices.add(index);
+  renderer.setSelectedEdges(state.edges);
+  selection.clear();
+  selection.toggleAll(state.faces);
+  updateSelectionStatus();
+  updateBodyVisibilityControl();
+  restoreControlValues(state.controls);
+}
+
+function recordSelection(change: () => void): void {
+  record(captureSelection, restoreSelection, change);
+}
+
+function captureAppearance() {
+  return {
+    renderer: renderer.captureAppearance(),
+    style: style.state,
+    globalEdgeDashSize,
+    controls: controlValues.map((value) => [...value]),
+  };
+}
+
+function restoreAppearance(state: ReturnType<typeof captureAppearance>): void {
+  style.setState(state.style);
+  globalEdgeDashSize = state.globalEdgeDashSize;
+  renderer.restoreAppearance(state.renderer);
+  restoreControlValues(state.controls);
+}
+
+function recordAppearance(change: () => void): void {
+  record(captureAppearance, restoreAppearance, change);
+}
+
+async function navigateHistory(direction: "undo" | "redo"): Promise<void> {
+  try {
+    await commandManager[direction]();
+    updateHistoryButtons();
+  } catch (error) {
+    status.textContent = error instanceof Error ? error.message : "History navigation failed.";
+  }
+}
+
+undoButton.addEventListener("click", () => void navigateHistory("undo"));
+redoButton.addEventListener("click", () => void navigateHistory("redo"));
+window.addEventListener("keydown", (event) => {
+  const target = event.target;
+  if (!(event.ctrlKey || event.metaKey) || event.altKey ||
+      (target instanceof HTMLElement && (target.isContentEditable ||
+        (target instanceof HTMLInputElement && ["text", "search", "number"].includes(target.type)) ||
+        target instanceof HTMLTextAreaElement))) return;
+  const key = event.key.toLowerCase();
+  if (key !== "z" && key !== "y") return;
+  event.preventDefault();
+  void navigateHistory(key === "y" || event.shiftKey ? "redo" : "undo");
+});
 
 function updateSelectedFaceControls(faceIndex: number): void {
   updateFaceStyleControls(styleControls, renderer.getFaceStyle(faceIndex));
@@ -471,7 +598,7 @@ function setContourStyle(style: { color?: number; thickness?: number; dashSize?:
   renderer.setBodyOutlineStyle(style, bodies, silhouette);
 }
 
-hideBodiesButton.addEventListener("click", () => {
+hideBodiesButton.addEventListener("click", () => recordSelection(() => {
   const selectedBodies = getSelectedBodyIndices();
   if (selectedBodies.length > 0) {
     for (const bodyIndex of selectedBodies) hiddenBodies.add(bodyIndex);
@@ -482,11 +609,12 @@ hideBodiesButton.addEventListener("click", () => {
     renderer.setHiddenBodies([]);
   }
   updateBodyVisibilityControl();
-});
+}));
 
 selectionScopeControl.addEventListener("change", (event) => {
   const input = event.target;
   if (!(input instanceof HTMLInputElement) || input.name !== "selection-scope" || !input.checked) return;
+  recordSelection(() => {
   if (selectedEdgeGroup === "outline" || selectedEdgeGroup === "silhouette") clearSelection();
   else if (selectedEdgeGroup) {
     selectedEdgeGroup = undefined;
@@ -508,6 +636,7 @@ selectionScopeControl.addEventListener("change", (event) => {
   }
   renderer.setSelectionScope(selectionScope);
   updateSelectionStatus();
+  });
 });
 
 fitButton.addEventListener("click", renderer.fitToView);
@@ -527,37 +656,44 @@ revertViewButton.addEventListener("click", () => view.restoreBookmark("saved-vie
 projectionSelect.addEventListener("change", () => {
   const projection: CameraProjection =
     projectionSelect.value === "perspective" ? "perspective" : "orthographic";
-  renderer.setProjection(projection);
+  record(() => view.state.projection, (state) => renderer.setProjection(state), () => renderer.setProjection(projection));
 });
 freeOrbitToggle.addEventListener("change", () => {
   const mode: OrbitMode = freeOrbitToggle.checked ? "free" : "constrained";
   renderer.setOrbitMode(mode);
 });
-shadingSlider.addEventListener("input", () => {
+shadingSlider.addEventListener("input", () => recordAppearance(() => {
   const intensity = Number(shadingSlider.value);
   renderer.setShadingIntensity(intensity, getSelectedBodyIndices());
   shadingValue.value = `${Math.round(intensity * 100)}%`;
   shadingValue.textContent = shadingValue.value;
-});
-faceColorInput.addEventListener("input", () => {
+}));
+faceColorInput.addEventListener("input", () => recordAppearance(() => {
   const color = Number.parseInt(faceColorInput.value.slice(1), 16);
   const selectedFaces = selection.selectedFaces;
   renderer.setFaceColor(color, selectedFaces);
   if (selectedFaces.length === 0) {
     style.setState({ ...style.state, faceColor: color });
   }
-});
-edgeColorInput.addEventListener("input", () => {
+}));
+edgeColorInput.addEventListener("input", () => recordAppearance(() => {
   const color = Number.parseInt(edgeColorInput.value.slice(1), 16);
   if (!selectedEdgeGroup || ((selectedEdgeGroup === "hard" || selectedEdgeGroup === "soft") && selectedEdgeIndices.size > 0)) {
     renderer.setEdgeColor(color, selection.selectedFaces, [...selectedEdgeIndices]);
   }
   setContourStyle({ color });
-});
+}));
+let backgroundColor = DEFAULT_BACKGROUND_COLOR;
 backgroundColorInput.addEventListener("input", () => {
-  renderer.setBackgroundColor(Number.parseInt(backgroundColorInput.value.slice(1), 16));
+  const color = Number.parseInt(backgroundColorInput.value.slice(1), 16);
+  const apply = (value: number) => {
+    backgroundColor = value;
+    backgroundColorInput.value = `#${value.toString(16).padStart(6, "0")}`;
+    renderer.setBackgroundColor(value);
+  };
+  record(() => backgroundColor, apply, () => apply(color));
 });
-opacitySlider.addEventListener("input", () => {
+opacitySlider.addEventListener("input", () => recordAppearance(() => {
   const opacity = Number(opacitySlider.value);
   const selectedFaces = selection.selectedFaces;
   renderer.setFaceOpacity(opacity, selectedFaces);
@@ -566,8 +702,8 @@ opacitySlider.addEventListener("input", () => {
   if (selectedFaces.length === 0) {
     style.setState({ ...style.state, opacity });
   }
-});
-edgeThicknessSlider.addEventListener("input", () => {
+}));
+edgeThicknessSlider.addEventListener("input", () => recordAppearance(() => {
   const thickness = Number(edgeThicknessSlider.value);
   const targetEdgeIndices = getSelectedEdgeIndices();
   if (!selectedEdgeGroup || ((selectedEdgeGroup === "hard" || selectedEdgeGroup === "soft") && selectedEdgeIndices.size > 0)) {
@@ -576,8 +712,8 @@ edgeThicknessSlider.addEventListener("input", () => {
   setContourStyle({ thickness });
   edgeThicknessValue.value = `${thickness} px`;
   edgeThicknessValue.textContent = edgeThicknessValue.value;
-});
-edgeDashSlider.addEventListener("input", () => {
+}));
+edgeDashSlider.addEventListener("input", () => recordAppearance(() => {
   const size = Number(edgeDashSlider.value);
   const { faces, edges } = getEdgeDashTargets();
   if (!selectedEdgeGroup || ((selectedEdgeGroup === "hard" || selectedEdgeGroup === "soft") && edges.length > 0)) {
@@ -586,7 +722,7 @@ edgeDashSlider.addEventListener("input", () => {
   setContourStyle({ dashSize: size });
   if (!selectedEdgeGroup && faces.length === 0 && edges.length === 0) globalEdgeDashSize = size;
   updateEdgeDashControl();
-});
+}));
 function selectEdgeGroup(group: "hard" | "soft" | "outline" | "silhouette"): void {
   const targetBodies = getEdgeGroupBodies(getVisibleBodyIndices(), getSelectedBodyIndices());
   const targetFaces = targetBodies.flatMap((bodyIndex) => bodyFaces.get(bodyIndex) ?? []);
@@ -618,8 +754,10 @@ function selectEdgeGroup(group: "hard" | "soft" | "outline" | "silhouette"): voi
 
 edgeGroupSelect.addEventListener("change", () => {
   const group = edgeGroupSelect.value;
-  if (group === "hard" || group === "soft" || group === "outline" || group === "silhouette") selectEdgeGroup(group);
-  else clearSelection();
+  recordSelection(() => {
+    if (group === "hard" || group === "soft" || group === "outline" || group === "silhouette") selectEdgeGroup(group);
+    else clearSelection();
+  });
 });
 
 fileInput.addEventListener("change", async () => {
@@ -643,6 +781,8 @@ async function loadModel(name: string, readData: () => Promise<ArrayBuffer>): Pr
 
   try {
     await session.load(await readData());
+    commandManager.clear();
+    updateHistoryButtons();
     const meshes = session.tessellation;
     setSnapViewMode(false);
     planarNormals = new Map(
@@ -667,6 +807,7 @@ async function loadModel(name: string, readData: () => Promise<ArrayBuffer>): Pr
     renderer.renderMeshes(meshes, style.state);
     edgeGroupSelect.disabled = false;
     updateEdgeDashControl();
+    syncControlValues();
     fitButton.disabled = false;
     exportPngButton.disabled = false;
     snapViewButton.disabled = false;

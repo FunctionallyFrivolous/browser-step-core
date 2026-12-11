@@ -4,6 +4,8 @@ import * as THREE from "three";
 import {
   alignViewToNormal,
   createGeometryGroup,
+  captureGeometryAppearance,
+  restoreGeometryAppearance,
   createCameraControls,
   createCameraFromViewState,
   getEdgeIndicesForFaces,
@@ -866,6 +868,45 @@ test("reads face and edge styles independently of selection highlights", () => {
   setGeometryGroupShading(group, "original");
   assert.equal(getGeometryGroupFaceStyle(group, 0).opacity, 0);
   assert.deepEqual(getGeometryGroupEdgeStyle(group, 0), { color: 0x654321, thickness: 0, dashSize: 0 });
+  disposeGroup(group);
+});
+
+test("appearance snapshots restore mixed face, edge, outline, and shading styles", () => {
+  const group = createGeometryGroup([0, 1].map((faceIndex) => ({
+    faceIndex, bodyIndex: faceIndex,
+    positions: new Float32Array([0, 0, faceIndex, 1, 0, faceIndex, 0, 1, faceIndex]),
+    indices: new Uint32Array([0, 1, 2]),
+    edges: [{ edgeIndex: faceIndex, positions: new Float32Array([0, 0, faceIndex, 1, 0, faceIndex]) }],
+  })));
+  setGeometryGroupStyle(group, { faceColor: 0x123456, opacity: 0.8, visible: true });
+  setGeometryGroupFaceColor(group, 0xabcdef, new Set([0]));
+  setGeometryGroupOpacity(group, 0.25, new Set([0]));
+  setGeometryGroupShading(group, 0.4, undefined, new Set([0]));
+  setGeometryGroupEdgeColor(group, 0x654321, [], [0]);
+  setGeometryGroupEdgeThickness(group, 2.5, [0]);
+  setGeometryGroupEdgeDashSize(group, 3, [], [0]);
+  setGeometryGroupBodyOutlineStyle(group, { color: 0x112233, thickness: 4, dashSize: 2 }, [0]);
+  setGeometryGroupBodyOutlineStyle(group, { color: 0x332211 }, [1], true);
+  setGeometryGroupSelection(group, new Set([0]), "face");
+  setGeometryGroupEdgeSelection(group, [0]);
+  const before = captureGeometryAppearance(group);
+  setGeometryGroupFaceColor(group, 0, new Set());
+  setGeometryGroupOpacity(group, 1);
+  setGeometryGroupShading(group, 1);
+  setGeometryGroupEdgeColor(group, 0xffffff);
+  setGeometryGroupEdgeThickness(group, 5);
+  setGeometryGroupEdgeDashSize(group, 0);
+  setGeometryGroupBodyOutlineStyle(group, { color: 0 }, [0]);
+  setGeometryGroupBodyOutlineStyle(group, { color: 0 }, [1], true);
+  const after = captureGeometryAppearance(group);
+
+  restoreGeometryAppearance(group, before);
+  assert.deepEqual(captureGeometryAppearance(group), before);
+  assert.deepEqual(getGeometryGroupFaceStyle(group, 0), { color: 0xabcdef, opacity: 0.25 });
+  assert.deepEqual(getGeometryGroupEdgeStyle(group, 0), { color: 0x654321, thickness: 2.5, dashSize: 3 });
+  assert.equal(group.children.find((object) => object.userData.faceIndex === 0 && !object.userData.isEdgeLine).material.userData.shadingIntensity, 0.4);
+  restoreGeometryAppearance(group, after);
+  assert.deepEqual(captureGeometryAppearance(group), after);
   disposeGroup(group);
 });
 

@@ -10,6 +10,7 @@ export { DEFAULT_SMOOTH_EDGE_ANGLE_DEGREES } from "@browser-step/kernel";
 export interface Command {
   execute(): void | Promise<void>;
   undo(): void | Promise<void>;
+  isNoop?(): boolean;
 }
 
 export type CameraProjection = "orthographic" | "perspective";
@@ -233,9 +234,19 @@ export class CommandManager {
   private readonly redoStack: Command[] = [];
   private operationInProgress = false;
 
+  get canUndo(): boolean { return this.undoStack.length > 0; }
+  get canRedo(): boolean { return this.redoStack.length > 0; }
+
+  clear(): void {
+    if (this.operationInProgress) throw new Error("A command operation is already in progress.");
+    this.undoStack.length = 0;
+    this.redoStack.length = 0;
+  }
+
   async execute(command: Command): Promise<void> {
     await this.runExclusive(async () => {
       await command.execute();
+      if (command.isNoop?.()) return;
       this.undoStack.push(command);
       this.redoStack.length = 0;
     });
