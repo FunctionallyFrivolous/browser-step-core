@@ -182,6 +182,7 @@ for (const [value, label] of [
   ["hard", "Hard edges"],
   ["soft", "Soft edges"],
   ["outline", "Outlines"],
+  ["silhouette", "Silhouette Edges"],
 ]) {
   const option = document.createElement("option");
   option.value = value;
@@ -265,7 +266,7 @@ let hasInitialSavedView = false;
 let selectionScope: SelectionScope = "object";
 const selectedEdgeIndices = new Set<number>();
 let selectedOutlineIndices: number[] = [];
-let selectedEdgeGroup: "hard" | "soft" | "outline" | undefined;
+let selectedEdgeGroup: "hard" | "soft" | "outline" | "silhouette" | undefined;
 let globalEdgeDashSize = 0;
 let bodyFaces = new Map<number, number[]>();
 let hiddenBodies = new Set<number>();
@@ -287,7 +288,7 @@ const renderer = createStepRenderer(viewport, (faceIndex, bodyIndex, edgeIndex) 
       clearSelection();
       return;
     } else {
-      if (selectedEdgeGroup === "outline") clearSelection();
+      if (selectedEdgeGroup === "outline" || selectedEdgeGroup === "silhouette") clearSelection();
       else if (selectedEdgeGroup) {
         selectedEdgeGroup = undefined;
         edgeGroupSelect.value = "";
@@ -375,9 +376,10 @@ function updateSelectedEdgeControls(edgeIndex: number): void {
 }
 
 function updateSelectionStatus(): void {
-  if (selectedEdgeGroup === "outline") {
+  if (selectedEdgeGroup === "outline" || selectedEdgeGroup === "silhouette") {
     const count = selectedOutlineIndices.length;
-    selectionStatus.textContent = `${count} outline${count === 1 ? "" : "s"} selected`;
+    const name = selectedEdgeGroup === "silhouette" ? "silhouette" : "outline";
+    selectionStatus.textContent = `${count} ${name}${count === 1 ? "" : "s"} selected`;
     return;
   }
   const faceCount = selection.selectedFaces.length;
@@ -401,6 +403,7 @@ function clearSelection(): void {
   edgeGroupSelect.value = "";
   selectedOutlineIndices = [];
   renderer.setSelectedOutlines([]);
+  renderer.setSelectedOutlines([], true);
   selectedEdgeIndices.clear();
   renderer.setSelectedEdges([]);
   selection.clear();
@@ -414,8 +417,8 @@ function getEdgeDashTargets(): { faces: readonly number[]; edges: number[] } {
 }
 
 function updateEdgeDashControl(): void {
-  if (selectedEdgeGroup === "outline") {
-    updateEdgeStyleControls(styleControls, renderer.getBodyOutlineStyle(selectedOutlineIndices[0]));
+  if (selectedEdgeGroup === "outline" || selectedEdgeGroup === "silhouette") {
+    updateEdgeStyleControls(styleControls, renderer.getBodyOutlineStyle(selectedOutlineIndices[0], selectedEdgeGroup === "silhouette"));
     return;
   }
   const { faces, edges } = getEdgeDashTargets();
@@ -458,7 +461,7 @@ function getVisibleBodyIndices(): number[] {
 }
 
 function getOutlineStyleTargets(): number[] {
-  if (selectedEdgeGroup) return selectedEdgeGroup === "outline" ? selectedOutlineIndices : [];
+  if (selectedEdgeGroup) return selectedEdgeGroup === "outline" || selectedEdgeGroup === "silhouette" ? selectedOutlineIndices : [];
   if (selectionScope === "edge" && selectedEdgeIndices.size > 0) return [];
   if (selectionScope !== "edge" && selection.selectedFaces.length > 0) {
     return getSelectedBodyIndices().filter((bodyIndex) => !hiddenBodies.has(bodyIndex));
@@ -482,7 +485,7 @@ hideBodiesButton.addEventListener("click", () => {
 selectionScopeControl.addEventListener("change", (event) => {
   const input = event.target;
   if (!(input instanceof HTMLInputElement) || input.name !== "selection-scope" || !input.checked) return;
-  if (selectedEdgeGroup === "outline") clearSelection();
+  if (selectedEdgeGroup === "outline" || selectedEdgeGroup === "silhouette") clearSelection();
   else if (selectedEdgeGroup) {
     selectedEdgeGroup = undefined;
     edgeGroupSelect.value = "";
@@ -544,10 +547,10 @@ faceColorInput.addEventListener("input", () => {
 });
 edgeColorInput.addEventListener("input", () => {
   const color = Number.parseInt(edgeColorInput.value.slice(1), 16);
-  if (!selectedEdgeGroup || (selectedEdgeGroup !== "outline" && selectedEdgeIndices.size > 0)) {
+  if (!selectedEdgeGroup || ((selectedEdgeGroup === "hard" || selectedEdgeGroup === "soft") && selectedEdgeIndices.size > 0)) {
     renderer.setEdgeColor(color, selection.selectedFaces, [...selectedEdgeIndices]);
   }
-  renderer.setBodyOutlineStyle({ color }, getOutlineStyleTargets());
+  renderer.setBodyOutlineStyle({ color }, getOutlineStyleTargets(), selectedEdgeGroup === "silhouette");
 });
 backgroundColorInput.addEventListener("input", () => {
   renderer.setBackgroundColor(Number.parseInt(backgroundColorInput.value.slice(1), 16));
@@ -565,24 +568,24 @@ opacitySlider.addEventListener("input", () => {
 edgeThicknessSlider.addEventListener("input", () => {
   const thickness = Number(edgeThicknessSlider.value);
   const targetEdgeIndices = getSelectedEdgeIndices();
-  if (!selectedEdgeGroup || (selectedEdgeGroup !== "outline" && selectedEdgeIndices.size > 0)) {
+  if (!selectedEdgeGroup || ((selectedEdgeGroup === "hard" || selectedEdgeGroup === "soft") && selectedEdgeIndices.size > 0)) {
     renderer.setEdgeThickness(thickness, targetEdgeIndices);
   }
-  renderer.setBodyOutlineStyle({ thickness }, getOutlineStyleTargets());
+  renderer.setBodyOutlineStyle({ thickness }, getOutlineStyleTargets(), selectedEdgeGroup === "silhouette");
   edgeThicknessValue.value = `${thickness} px`;
   edgeThicknessValue.textContent = edgeThicknessValue.value;
 });
 edgeDashSlider.addEventListener("input", () => {
   const size = Number(edgeDashSlider.value);
   const { faces, edges } = getEdgeDashTargets();
-  if (!selectedEdgeGroup || (selectedEdgeGroup !== "outline" && edges.length > 0)) {
+  if (!selectedEdgeGroup || ((selectedEdgeGroup === "hard" || selectedEdgeGroup === "soft") && edges.length > 0)) {
     renderer.setEdgeDashSize(size, faces, edges);
   }
-  renderer.setBodyOutlineStyle({ dashSize: size }, getOutlineStyleTargets());
+  renderer.setBodyOutlineStyle({ dashSize: size }, getOutlineStyleTargets(), selectedEdgeGroup === "silhouette");
   if (!selectedEdgeGroup && faces.length === 0 && edges.length === 0) globalEdgeDashSize = size;
   updateEdgeDashControl();
 });
-function selectEdgeGroup(group: "hard" | "soft" | "outline"): void {
+function selectEdgeGroup(group: "hard" | "soft" | "outline" | "silhouette"): void {
   const targetBodies = getEdgeGroupBodies(getVisibleBodyIndices(), getSelectedBodyIndices());
   const targetFaces = targetBodies.flatMap((bodyIndex) => bodyFaces.get(bodyIndex) ?? []);
   const targetEdges = renderer.getEdgeIndicesForFaces(targetFaces);
@@ -595,11 +598,11 @@ function selectEdgeGroup(group: "hard" | "soft" | "outline"): void {
   edgeScopeInput.checked = true;
   tangentToggle.disabled = false;
   renderer.setSelectionScope(selectionScope);
-  if (group === "outline") {
+  if (group === "outline" || group === "silhouette") {
     const targetBodySet = new Set(targetBodies);
     selectedOutlineIndices = renderer.getBodyOutlines().filter((bodyIndex) => targetBodySet.has(bodyIndex));
-    renderer.setSelectedOutlines(selectedOutlineIndices);
-    updateEdgeStyleControls(styleControls, renderer.getBodyOutlineStyle(selectedOutlineIndices[0]));
+    renderer.setSelectedOutlines(selectedOutlineIndices, group === "silhouette");
+    updateEdgeStyleControls(styleControls, renderer.getBodyOutlineStyle(selectedOutlineIndices[0], group === "silhouette"));
   } else {
     for (const edgeIndex of getEdgeGroup(group, targetEdges, session.getSmoothEdges())) {
       selectedEdgeIndices.add(edgeIndex);
@@ -613,7 +616,7 @@ function selectEdgeGroup(group: "hard" | "soft" | "outline"): void {
 
 edgeGroupSelect.addEventListener("change", () => {
   const group = edgeGroupSelect.value;
-  if (group === "hard" || group === "soft" || group === "outline") selectEdgeGroup(group);
+  if (group === "hard" || group === "soft" || group === "outline" || group === "silhouette") selectEdgeGroup(group);
   else clearSelection();
 });
 

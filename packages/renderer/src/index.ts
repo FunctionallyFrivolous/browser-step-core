@@ -480,6 +480,7 @@ export function createGeometryGroup(
 ): THREE.Group {
   const group = new THREE.Group();
   const outlines = new Map<number, BodyOutlineStyle>();
+  const silhouettes = new Map<number, BodyOutlineStyle>();
   const clampedEdgeThickness = Math.max(
     Number.isFinite(edgeThickness) ? edgeThickness : 0,
     0,
@@ -492,7 +493,10 @@ export function createGeometryGroup(
 
   for (const mesh of meshes) {
     const bodyIndex = mesh.bodyIndex ?? mesh.faceIndex;
-    if (!outlines.has(bodyIndex)) outlines.set(bodyIndex, { ...DEFAULT_BODY_OUTLINE_STYLE });
+    if (!outlines.has(bodyIndex)) {
+      outlines.set(bodyIndex, { ...DEFAULT_BODY_OUTLINE_STYLE });
+      silhouettes.set(bodyIndex, { ...DEFAULT_BODY_OUTLINE_STYLE });
+    }
 
     const material = createFaceMaterial(shadingMode, FACE_COLOR, opacity);
     const object = new THREE.Mesh(createFaceGeometry(mesh), material);
@@ -585,6 +589,7 @@ export function createGeometryGroup(
   group.userData.selectedEdgeIndices = new Set<number>();
   group.userData.edgeLineResolution = { width: 1, height: 1 };
   group.userData.bodyOutlines = outlines;
+  group.userData.bodySilhouettes = silhouettes;
   return group;
 }
 
@@ -1140,34 +1145,37 @@ export function getGeometryGroupBodyOutlines(group: THREE.Group): number[] {
   return [...((group.userData.bodyOutlines as Map<number, BodyOutlineStyle> | undefined)?.keys() ?? [])];
 }
 
-export function getGeometryGroupBodyOutlineStyle(group: THREE.Group, bodyIndex: number): BodyOutlineStyle | undefined {
-  return (group.userData.bodyOutlines as Map<number, BodyOutlineStyle> | undefined)?.get(bodyIndex);
+export function getGeometryGroupBodyOutlineStyle(group: THREE.Group, bodyIndex: number, silhouette = false): BodyOutlineStyle | undefined {
+  return (group.userData[silhouette ? "bodySilhouettes" : "bodyOutlines"] as Map<number, BodyOutlineStyle> | undefined)?.get(bodyIndex);
 }
 
-export function setGeometryGroupOutlineSelection(group: THREE.Group, bodyIndices: readonly number[]): void {
-  group.userData.selectedOutlines = new Set(bodyIndices);
+export function setGeometryGroupOutlineSelection(group: THREE.Group, bodyIndices: readonly number[], silhouette = false): void {
+  group.userData[silhouette ? "selectedSilhouettes" : "selectedOutlines"] = new Set(bodyIndices);
 }
 
 export function setGeometryGroupBodyOutlineStyle(
   group: THREE.Group,
   style: Partial<BodyOutlineStyle>,
   bodyIndices: readonly number[],
+  silhouette = false,
 ): void {
-  const outlines = group.userData.bodyOutlines as Map<number, BodyOutlineStyle> | undefined;
-  if (!outlines) return;
   const hiddenBodies = group.userData.hiddenBodies as Set<number> | undefined;
-  for (const bodyIndex of bodyIndices) {
-    const current = outlines.get(bodyIndex);
-    if (!current || hiddenBodies?.has(bodyIndex)) continue;
-    const next = { ...current };
-    if (style.color !== undefined) next.color = style.color;
-    if (style.thickness !== undefined && Number.isFinite(style.thickness)) {
-      next.thickness = Math.max(style.thickness, 0);
+  const maps = silhouette ? [group.userData.bodySilhouettes] : [group.userData.bodyOutlines, group.userData.bodySilhouettes];
+  for (const outlines of maps as Array<Map<number, BodyOutlineStyle> | undefined>) {
+    if (!outlines) continue;
+    for (const bodyIndex of bodyIndices) {
+      const current = outlines.get(bodyIndex);
+      if (!current || hiddenBodies?.has(bodyIndex)) continue;
+      const next = { ...current };
+      if (style.color !== undefined) next.color = style.color;
+      if (style.thickness !== undefined && Number.isFinite(style.thickness)) {
+        next.thickness = Math.max(style.thickness, 0);
+      }
+      if (style.dashSize !== undefined && Number.isFinite(style.dashSize)) {
+        next.dashSize = Math.max(style.dashSize, 0);
+      }
+      outlines.set(bodyIndex, next);
     }
-    if (style.dashSize !== undefined && Number.isFinite(style.dashSize)) {
-      next.dashSize = Math.max(style.dashSize, 0);
-    }
-    outlines.set(bodyIndex, next);
   }
 }
 
@@ -1488,9 +1496,9 @@ export function createStepRenderer(
   setFacePickingOnly(enabled: boolean): void;
   setHiddenBodies(bodyIndices: readonly number[]): void;
   getBodyOutlines(): number[];
-  getBodyOutlineStyle(bodyIndex: number): BodyOutlineStyle | undefined;
-  setSelectedOutlines(bodyIndices: readonly number[]): void;
-  setBodyOutlineStyle(style: Partial<BodyOutlineStyle>, bodyIndices: readonly number[]): void;
+  getBodyOutlineStyle(bodyIndex: number, silhouette?: boolean): BodyOutlineStyle | undefined;
+  setSelectedOutlines(bodyIndices: readonly number[], silhouette?: boolean): void;
+  setBodyOutlineStyle(style: Partial<BodyOutlineStyle>, bodyIndices: readonly number[], silhouette?: boolean): void;
   setStyleState(style: StyleState): void;
   setBackgroundColor(color: number): void;
   setFaceColor(color: number, faceIndices: readonly number[]): void;
@@ -1790,15 +1798,15 @@ export function createStepRenderer(
 
   const getBodyOutlines = () => geometryGroup ? getGeometryGroupBodyOutlines(geometryGroup) : [];
 
-  const getBodyOutlineStyle = (bodyIndex: number) =>
-    geometryGroup ? getGeometryGroupBodyOutlineStyle(geometryGroup, bodyIndex) : undefined;
+  const getBodyOutlineStyle = (bodyIndex: number, silhouette = false) =>
+    geometryGroup ? getGeometryGroupBodyOutlineStyle(geometryGroup, bodyIndex, silhouette) : undefined;
 
-  const setSelectedOutlines = (bodyIndices: readonly number[]) => {
-    if (geometryGroup) setGeometryGroupOutlineSelection(geometryGroup, bodyIndices);
+  const setSelectedOutlines = (bodyIndices: readonly number[], silhouette = false) => {
+    if (geometryGroup) setGeometryGroupOutlineSelection(geometryGroup, bodyIndices, silhouette);
   };
 
-  const setBodyOutlineStyle = (style: Partial<BodyOutlineStyle>, bodyIndices: readonly number[]) => {
-    if (geometryGroup) setGeometryGroupBodyOutlineStyle(geometryGroup, style, bodyIndices);
+  const setBodyOutlineStyle = (style: Partial<BodyOutlineStyle>, bodyIndices: readonly number[], silhouette = false) => {
+    if (geometryGroup) setGeometryGroupBodyOutlineStyle(geometryGroup, style, bodyIndices, silhouette);
   };
 
   const handleCanvasClick = (event: MouseEvent) => {
