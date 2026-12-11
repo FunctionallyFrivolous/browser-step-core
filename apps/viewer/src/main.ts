@@ -295,44 +295,42 @@ const renderer = createStepRenderer(viewport, (faceIndex, bodyIndex, edgeIndex) 
     return;
   }
 
-  recordSelection(() => {
-    if (selectionScope === "edge") {
-      if (edgeIndex === undefined) {
-        clearSelection();
-        return;
-      } else {
-        if (selectedEdgeGroup === "outline" || selectedEdgeGroup === "silhouette") clearSelection();
-        else if (selectedEdgeGroup) {
-          selectedEdgeGroup = undefined;
-          edgeGroupSelect.value = "";
-        }
-        const edges = tangentToggle.checked ? session.getTangentEdges(edgeIndex) : [edgeIndex];
-        const shouldDeselect = edges.every((index) => selectedEdgeIndices.has(index));
-        for (const index of edges) {
-          if (shouldDeselect) selectedEdgeIndices.delete(index);
-          else selectedEdgeIndices.add(index);
-        }
-        if (!shouldDeselect) updateSelectedEdgeControls(edgeIndex);
-      }
-      renderer.setSelectedEdges([...selectedEdgeIndices]);
-      updateSelectionStatus();
-      return;
-    }
-
-    if (faceIndex === undefined) {
+  if (selectionScope === "edge") {
+    if (edgeIndex === undefined) {
       clearSelection();
-    } else if (selectionScope === "object") {
-      const faces = bodyFaces.get(bodyIndex ?? faceIndex) ?? [faceIndex];
-      const shouldDeselect = faces.every((index) => selection.selectedFaces.includes(index));
-      selection.toggleAll(faces);
-      if (!shouldDeselect) updateSelectedFaceControls(faceIndex);
+      return;
     } else {
-      const faces = tangentToggle.checked ? session.getTangentFaces(faceIndex) : [faceIndex];
-      const shouldDeselect = faces.every((index) => selection.selectedFaces.includes(index));
-      selection.toggleAll(faces);
-      if (!shouldDeselect) updateSelectedFaceControls(faceIndex);
+      if (selectedEdgeGroup === "outline" || selectedEdgeGroup === "silhouette") clearSelection();
+      else if (selectedEdgeGroup) {
+        selectedEdgeGroup = undefined;
+        edgeGroupSelect.value = "";
+      }
+      const edges = tangentToggle.checked ? session.getTangentEdges(edgeIndex) : [edgeIndex];
+      const shouldDeselect = edges.every((index) => selectedEdgeIndices.has(index));
+      for (const index of edges) {
+        if (shouldDeselect) selectedEdgeIndices.delete(index);
+        else selectedEdgeIndices.add(index);
+      }
+      if (!shouldDeselect) updateSelectedEdgeControls(edgeIndex);
     }
-  });
+    renderer.setSelectedEdges([...selectedEdgeIndices]);
+    updateSelectionStatus();
+    return;
+  }
+
+  if (faceIndex === undefined) {
+    clearSelection();
+  } else if (selectionScope === "object") {
+    const faces = bodyFaces.get(bodyIndex ?? faceIndex) ?? [faceIndex];
+    const shouldDeselect = faces.every((index) => selection.selectedFaces.includes(index));
+    selection.toggleAll(faces);
+    if (!shouldDeselect) updateSelectedFaceControls(faceIndex);
+  } else {
+    const faces = tangentToggle.checked ? session.getTangentFaces(faceIndex) : [faceIndex];
+    const shouldDeselect = faces.every((index) => selection.selectedFaces.includes(index));
+    selection.toggleAll(faces);
+    if (!shouldDeselect) updateSelectedFaceControls(faceIndex);
+  }
 }, (state) => {
   updatingViewFromRenderer = true;
   try {
@@ -412,42 +410,14 @@ function record<T>(capture: () => T, restore: (state: T) => void, change: () => 
   });
 }
 
-function captureSelection() {
-  return {
-    faces: selection.selectedFaces,
-    edges: [...selectedEdgeIndices],
-    outlines: [...selectedOutlineIndices],
-    group: selectedEdgeGroup,
-    scope: selectionScope,
-    hidden: [...hiddenBodies],
-    controls: controlValues.map((value) => [...value]),
-  };
-}
-
-function restoreSelection(state: ReturnType<typeof captureSelection>): void {
-  selectionScope = state.scope;
-  selectionScopeControl.querySelector<HTMLInputElement>(`input[value="${state.scope}"]`)!.checked = true;
-  tangentToggle.disabled = state.scope === "object";
-  renderer.setSelectionScope(state.scope);
-  hiddenBodies = new Set(state.hidden);
-  renderer.setHiddenBodies(state.hidden);
-  selectedEdgeGroup = state.group;
-  edgeGroupSelect.value = state.group ?? "";
-  selectedOutlineIndices = [...state.outlines];
-  renderer.setSelectedOutlines(state.group === "outline" ? state.outlines : []);
-  renderer.setSelectedOutlines(state.group === "silhouette" ? state.outlines : [], true);
-  selectedEdgeIndices.clear();
-  for (const index of state.edges) selectedEdgeIndices.add(index);
-  renderer.setSelectedEdges(state.edges);
-  selection.clear();
-  selection.toggleAll(state.faces);
-  updateSelectionStatus();
+function restoreHiddenBodies(bodyIndices: number[]): void {
+  hiddenBodies = new Set(bodyIndices);
+  renderer.setHiddenBodies(bodyIndices);
   updateBodyVisibilityControl();
-  restoreControlValues(state.controls);
 }
 
-function recordSelection(change: () => void): void {
-  record(captureSelection, restoreSelection, change);
+function recordVisibility(change: () => void): void {
+  record(() => [...hiddenBodies], restoreHiddenBodies, change);
 }
 
 function captureAppearance() {
@@ -598,7 +568,7 @@ function setContourStyle(style: { color?: number; thickness?: number; dashSize?:
   renderer.setBodyOutlineStyle(style, bodies, silhouette);
 }
 
-hideBodiesButton.addEventListener("click", () => recordSelection(() => {
+hideBodiesButton.addEventListener("click", () => recordVisibility(() => {
   const selectedBodies = getSelectedBodyIndices();
   if (selectedBodies.length > 0) {
     for (const bodyIndex of selectedBodies) hiddenBodies.add(bodyIndex);
@@ -614,29 +584,27 @@ hideBodiesButton.addEventListener("click", () => recordSelection(() => {
 selectionScopeControl.addEventListener("change", (event) => {
   const input = event.target;
   if (!(input instanceof HTMLInputElement) || input.name !== "selection-scope" || !input.checked) return;
-  recordSelection(() => {
-    if (selectedEdgeGroup === "outline" || selectedEdgeGroup === "silhouette") clearSelection();
-    else if (selectedEdgeGroup) {
-      selectedEdgeGroup = undefined;
-      edgeGroupSelect.value = "";
+  if (selectedEdgeGroup === "outline" || selectedEdgeGroup === "silhouette") clearSelection();
+  else if (selectedEdgeGroup) {
+    selectedEdgeGroup = undefined;
+    edgeGroupSelect.value = "";
+  }
+  const previousScope = selectionScope;
+  selectionScope = input.value === "object"
+    ? "object"
+    : input.value === "edge" ? "edge" : "face";
+  tangentToggle.disabled = selectionScope === "object";
+  if (previousScope === "face" && selectionScope === "edge") {
+    let firstAddedEdge: number | undefined;
+    for (const edgeIndex of renderer.getEdgeIndicesForFaces(selection.selectedFaces)) {
+      if (!selectedEdgeIndices.has(edgeIndex) && firstAddedEdge === undefined) firstAddedEdge = edgeIndex;
+      selectedEdgeIndices.add(edgeIndex);
     }
-    const previousScope = selectionScope;
-    selectionScope = input.value === "object"
-      ? "object"
-      : input.value === "edge" ? "edge" : "face";
-    tangentToggle.disabled = selectionScope === "object";
-    if (previousScope === "face" && selectionScope === "edge") {
-      let firstAddedEdge: number | undefined;
-      for (const edgeIndex of renderer.getEdgeIndicesForFaces(selection.selectedFaces)) {
-        if (!selectedEdgeIndices.has(edgeIndex) && firstAddedEdge === undefined) firstAddedEdge = edgeIndex;
-        selectedEdgeIndices.add(edgeIndex);
-      }
-      renderer.setSelectedEdges([...selectedEdgeIndices]);
-      if (firstAddedEdge !== undefined) updateSelectedEdgeControls(firstAddedEdge);
-    }
-    renderer.setSelectionScope(selectionScope);
-    updateSelectionStatus();
-  });
+    renderer.setSelectedEdges([...selectedEdgeIndices]);
+    if (firstAddedEdge !== undefined) updateSelectedEdgeControls(firstAddedEdge);
+  }
+  renderer.setSelectionScope(selectionScope);
+  updateSelectionStatus();
 });
 
 fitButton.addEventListener("click", renderer.fitToView);
@@ -754,10 +722,8 @@ function selectEdgeGroup(group: "hard" | "soft" | "outline" | "silhouette"): voi
 
 edgeGroupSelect.addEventListener("change", () => {
   const group = edgeGroupSelect.value;
-  recordSelection(() => {
-    if (group === "hard" || group === "soft" || group === "outline" || group === "silhouette") selectEdgeGroup(group);
-    else clearSelection();
-  });
+  if (group === "hard" || group === "soft" || group === "outline" || group === "silhouette") selectEdgeGroup(group);
+  else clearSelection();
 });
 
 fileInput.addEventListener("change", async () => {
