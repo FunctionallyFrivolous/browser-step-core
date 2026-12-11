@@ -129,16 +129,26 @@ test("silhouettes are contours within one face, not open or shared face boundari
   assert.equal(silhouette.material.linewidth, 2);
   assert.equal(silhouette.material.dashSize, 0.5);
   assert.equal(silhouette.material.depthTest, true);
-  assert.equal(lines().find((line) => line !== silhouette).geometry.instanceCount, 4);
+  assert.equal(lines().find((line) => line !== silhouette).geometry.instanceCount, 5);
   outlines.detach();
 
   group.userData.selectedSilhouettes = new Set([1]);
   outlines.update(camera, 100, 100);
   outlines.attach();
   assert.equal(lines().find((line) => line.userData.isSelectionHighlight).geometry.instanceCount, 1);
-  assert.equal(lines().find((line) => !line.userData.isSelectionHighlight).geometry.instanceCount, 4);
+  assert.equal(lines().find((line) => !line.userData.isSelectionHighlight).geometry.instanceCount, 5);
   outlines.detach();
 
+  group.userData.selectedSilhouettes.clear();
+  group.userData.selectedOutlines = new Set([1]);
+  outlines.update(camera, 100, 100);
+  outlines.attach();
+  assert.equal(lines().find((line) => line.userData.isSelectionHighlight).geometry.instanceCount, 5);
+  assert.equal(lines().find((line) => !line.userData.isSelectionHighlight).geometry.instanceCount, 1);
+  outlines.detach();
+
+  group.userData.selectedOutlines.clear();
+  group.userData.selectedSilhouettes.add(1);
   camera.position.set(10, 0, 0);
   camera.lookAt(0, 0, 0);
   outlines.update(camera, 100, 100);
@@ -159,5 +169,37 @@ test("silhouettes are contours within one face, not open or shared face boundari
   outlines.attach();
   assert.equal(lines().some((line) => line.userData.isSelectionHighlight), false);
   assert.equal(lines()[0].geometry.instanceCount, 5);
+  outlines.dispose();
+});
+
+test("overlapping outline and silhouette segments remain separate even with identical styles", () => {
+  const group = new THREE.Group();
+  const style = { color: 0x123456, thickness: 1, dashSize: 0 };
+  group.userData.bodyOutlines = new Map([[1, { ...style }]]);
+  group.userData.bodySilhouettes = new Map([[1, { ...style }]]);
+  const mesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial());
+  mesh.geometry.setAttribute("position", new THREE.Float32BufferAttribute([
+    0, 0, 0, 0, 1, 0, 1, 0, 1,
+    0, 1, 0, 0, 0, 0, 1, 0, -1,
+  ], 3));
+  mesh.userData.bodyIndex = 1;
+  group.add(mesh);
+  const camera = new THREE.OrthographicCamera(-4, 4, 4, -4, 0.1, 100);
+  camera.position.z = 10;
+  const outlines = new BodyOutlineLines();
+  outlines.setGroup(group);
+  outlines.update(camera, 100, 100);
+  outlines.attach();
+  const lines = group.children.filter((child) => child.userData.isBodyOutline);
+  assert.equal(lines.length, 2);
+  const outline = lines.find((line) => !line.userData.isBodySilhouette);
+  const silhouette = lines.find((line) => line.userData.isBodySilhouette);
+  assert.equal(outline.geometry.instanceCount, 5);
+  assert.equal(silhouette.geometry.instanceCount, 1);
+  const segment = Array.from(silhouette.geometry.attributes.instanceStart.data.array);
+  const segments = Array.from(outline.geometry.attributes.instanceStart.data.array);
+  assert.ok(Array.from({ length: segments.length / 6 }, (_, i) => segments.slice(i * 6, i * 6 + 6))
+    .some((candidate) => candidate.every((value, i) => value === segment[i]) ||
+      candidate.every((value, i) => value === segment[(i + 3) % 6])));
   outlines.dispose();
 });

@@ -15,7 +15,7 @@ import {
 } from "@browser-step/renderer";
 import { defaultSample, sampleModels } from "@browser-step/samples";
 import { updateEdgeStyleControls, updateFaceStyleControls } from "./selection-style";
-import { getEdgeGroup, getEdgeGroupBodies } from "./edge-groups";
+import { getContourStyleTargets, getEdgeGroup, getEdgeGroupBodies } from "./edge-groups";
 
 const app = document.querySelector<HTMLDivElement>("#app");
 
@@ -460,13 +460,15 @@ function getVisibleBodyIndices(): number[] {
   return [...bodyFaces.keys()].filter((bodyIndex) => !hiddenBodies.has(bodyIndex));
 }
 
-function getOutlineStyleTargets(): number[] {
-  if (selectedEdgeGroup) return selectedEdgeGroup === "outline" || selectedEdgeGroup === "silhouette" ? selectedOutlineIndices : [];
-  if (selectionScope === "edge" && selectedEdgeIndices.size > 0) return [];
-  if (selectionScope !== "edge" && selection.selectedFaces.length > 0) {
-    return getSelectedBodyIndices().filter((bodyIndex) => !hiddenBodies.has(bodyIndex));
-  }
-  return getVisibleBodyIndices();
+function setContourStyle(style: { color?: number; thickness?: number; dashSize?: number }): void {
+  const hasSelection = selectionScope === "edge"
+    ? selectedEdgeIndices.size > 0
+    : selection.selectedFaces.length > 0;
+  const { bodies, silhouette } = getContourStyleTargets(
+    selectedEdgeGroup, getVisibleBodyIndices(), selectionScope === "edge" ? [] : getSelectedBodyIndices(),
+    hasSelection, selectedOutlineIndices,
+  );
+  renderer.setBodyOutlineStyle(style, bodies, silhouette);
 }
 
 hideBodiesButton.addEventListener("click", () => {
@@ -550,7 +552,7 @@ edgeColorInput.addEventListener("input", () => {
   if (!selectedEdgeGroup || ((selectedEdgeGroup === "hard" || selectedEdgeGroup === "soft") && selectedEdgeIndices.size > 0)) {
     renderer.setEdgeColor(color, selection.selectedFaces, [...selectedEdgeIndices]);
   }
-  renderer.setBodyOutlineStyle({ color }, getOutlineStyleTargets(), selectedEdgeGroup === "silhouette");
+  setContourStyle({ color });
 });
 backgroundColorInput.addEventListener("input", () => {
   renderer.setBackgroundColor(Number.parseInt(backgroundColorInput.value.slice(1), 16));
@@ -571,7 +573,7 @@ edgeThicknessSlider.addEventListener("input", () => {
   if (!selectedEdgeGroup || ((selectedEdgeGroup === "hard" || selectedEdgeGroup === "soft") && selectedEdgeIndices.size > 0)) {
     renderer.setEdgeThickness(thickness, targetEdgeIndices);
   }
-  renderer.setBodyOutlineStyle({ thickness }, getOutlineStyleTargets(), selectedEdgeGroup === "silhouette");
+  setContourStyle({ thickness });
   edgeThicknessValue.value = `${thickness} px`;
   edgeThicknessValue.textContent = edgeThicknessValue.value;
 });
@@ -581,7 +583,7 @@ edgeDashSlider.addEventListener("input", () => {
   if (!selectedEdgeGroup || ((selectedEdgeGroup === "hard" || selectedEdgeGroup === "soft") && edges.length > 0)) {
     renderer.setEdgeDashSize(size, faces, edges);
   }
-  renderer.setBodyOutlineStyle({ dashSize: size }, getOutlineStyleTargets(), selectedEdgeGroup === "silhouette");
+  setContourStyle({ dashSize: size });
   if (!selectedEdgeGroup && faces.length === 0 && edges.length === 0) globalEdgeDashSize = size;
   updateEdgeDashControl();
 });

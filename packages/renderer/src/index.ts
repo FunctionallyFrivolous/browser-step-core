@@ -1160,22 +1160,20 @@ export function setGeometryGroupBodyOutlineStyle(
   silhouette = false,
 ): void {
   const hiddenBodies = group.userData.hiddenBodies as Set<number> | undefined;
-  const maps = silhouette ? [group.userData.bodySilhouettes] : [group.userData.bodyOutlines, group.userData.bodySilhouettes];
-  for (const outlines of maps as Array<Map<number, BodyOutlineStyle> | undefined>) {
-    if (!outlines) continue;
-    for (const bodyIndex of bodyIndices) {
-      const current = outlines.get(bodyIndex);
-      if (!current || hiddenBodies?.has(bodyIndex)) continue;
-      const next = { ...current };
-      if (style.color !== undefined) next.color = style.color;
-      if (style.thickness !== undefined && Number.isFinite(style.thickness)) {
-        next.thickness = Math.max(style.thickness, 0);
-      }
-      if (style.dashSize !== undefined && Number.isFinite(style.dashSize)) {
-        next.dashSize = Math.max(style.dashSize, 0);
-      }
-      outlines.set(bodyIndex, next);
+  const outlines = group.userData[silhouette ? "bodySilhouettes" : "bodyOutlines"] as Map<number, BodyOutlineStyle> | undefined;
+  if (!outlines) return;
+  for (const bodyIndex of bodyIndices) {
+    const current = outlines.get(bodyIndex);
+    if (!current || hiddenBodies?.has(bodyIndex)) continue;
+    const next = { ...current };
+    if (style.color !== undefined) next.color = style.color;
+    if (style.thickness !== undefined && Number.isFinite(style.thickness)) {
+      next.thickness = Math.max(style.thickness, 0);
     }
+    if (style.dashSize !== undefined && Number.isFinite(style.dashSize)) {
+      next.dashSize = Math.max(style.dashSize, 0);
+    }
+    outlines.set(bodyIndex, next);
   }
 }
 

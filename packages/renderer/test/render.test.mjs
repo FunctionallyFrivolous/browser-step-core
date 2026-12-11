@@ -1940,7 +1940,7 @@ test("widens the orthographic vertical span for a portrait viewport", () => {
   assert.ok(Math.abs(camera.top - camera.bottom - radius * 4.6) < 1e-10);
 });
 
-test("silhouette styles are a separately selectable subset of body outlines", () => {
+test("silhouette and outline styles are independent and skip hidden bodies", () => {
   const group = createGeometryGroup([
     { faceIndex: 0, bodyIndex: 1, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) },
     { faceIndex: 1, bodyIndex: 2, positions: new Float32Array([0, 0, 1, 1, 0, 1, 0, 1, 1]), indices: new Uint32Array([0, 1, 2]) },
@@ -1948,19 +1948,19 @@ test("silhouette styles are a separately selectable subset of body outlines", ()
   assert.deepEqual(getGeometryGroupBodyOutlineStyle(group, 1, true), { color: 0, thickness: 1, dashSize: 0 });
   assert.deepEqual(getGeometryGroupBodyOutlineStyle(group, 2, true), { color: 0, thickness: 1, dashSize: 0 });
   setGeometryGroupBodyOutlineStyle(group, { color: 0x123456, thickness: 2 }, [1, 2]);
-  assert.deepEqual(getGeometryGroupBodyOutlineStyle(group, 1, true), { color: 0x123456, thickness: 2, dashSize: 0 });
+  assert.deepEqual(getGeometryGroupBodyOutlineStyle(group, 1, true), { color: 0, thickness: 1, dashSize: 0 });
   setGeometryGroupBodyOutlineStyle(group, { color: 0xabcdef, dashSize: 3 }, [1], true);
   assert.deepEqual(getGeometryGroupBodyOutlineStyle(group, 1), { color: 0x123456, thickness: 2, dashSize: 0 });
-  assert.deepEqual(getGeometryGroupBodyOutlineStyle(group, 1, true), { color: 0xabcdef, thickness: 2, dashSize: 3 });
-  assert.deepEqual(getGeometryGroupBodyOutlineStyle(group, 2, true), { color: 0x123456, thickness: 2, dashSize: 0 });
+  assert.deepEqual(getGeometryGroupBodyOutlineStyle(group, 1, true), { color: 0xabcdef, thickness: 1, dashSize: 3 });
+  assert.deepEqual(getGeometryGroupBodyOutlineStyle(group, 2, true), { color: 0, thickness: 1, dashSize: 0 });
   setGeometryGroupOutlineSelection(group, [1], true);
   assert.deepEqual([...group.userData.selectedSilhouettes], [1]);
   assert.equal(group.userData.selectedOutlines, undefined);
   setGeometryGroupHiddenBodies(group, new Set([1]));
   setGeometryGroupBodyOutlineStyle(group, { thickness: 4 }, [1], true);
-  assert.equal(getGeometryGroupBodyOutlineStyle(group, 1, true).thickness, 2);
+  assert.equal(getGeometryGroupBodyOutlineStyle(group, 1, true).thickness, 1);
   setGeometryGroupBodyOutlineStyle(group, { thickness: 5 }, [2]);
-  assert.equal(getGeometryGroupBodyOutlineStyle(group, 2, true).thickness, 5);
+  assert.equal(getGeometryGroupBodyOutlineStyle(group, 2, true).thickness, 1);
 });
 
 test("body outlines default to zero thickness, follow style edits and skip hidden bodies", () => {
