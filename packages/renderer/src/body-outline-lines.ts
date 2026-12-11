@@ -89,7 +89,6 @@ export class BodyOutlineLines {
       if (!outlineStyle || !silhouetteStyle || hidden?.has(bodyIndex)) continue;
       const outlineEdges: Edge[] = [];
       const silhouetteEdges: Edge[] = [];
-      const allEdges: Edge[] = [];
       for (const edge of body.edges) {
         let front = false;
         let back = false;
@@ -102,21 +101,16 @@ export class BodyOutlineLines {
           faceSides.set(triangle.face, (faceSides.get(triangle.face) ?? 0) | side);
         }
         if (edge.triangles.length !== 1 && !(front && back)) continue;
-        allEdges.push(edge);
+        outlineEdges.push(edge);
         if ([...faceSides.values()].some((sides) => sides === 3)) silhouetteEdges.push(edge);
-        else outlineEdges.push(edge);
       }
       const outlineSelected = selected?.has(bodyIndex) ?? false;
-      const silhouetteSelected = outlineSelected || (selectedSilhouettes?.has(bodyIndex) ?? false);
-      const sameStyle = outlineStyle.color === silhouetteStyle.color &&
-        outlineStyle.thickness === silhouetteStyle.thickness && outlineStyle.dashSize === silhouetteStyle.dashSize;
-      const batches = sameStyle && outlineSelected === silhouetteSelected
-        ? [{ edges: allEdges, style: outlineStyle, isSelected: outlineSelected }]
-        : [
-          { edges: outlineEdges, style: outlineStyle, isSelected: outlineSelected },
-          { edges: silhouetteEdges, style: silhouetteStyle, isSelected: silhouetteSelected },
-        ];
-      for (const { edges, style, isSelected } of batches) {
+      const silhouetteSelected = selectedSilhouettes?.has(bodyIndex) ?? false;
+      const batches = [
+        { edges: outlineEdges, style: outlineStyle, isSelected: outlineSelected, isSilhouette: false },
+        { edges: silhouetteEdges, style: silhouetteStyle, isSelected: silhouetteSelected, isSilhouette: true },
+      ];
+      for (const { edges, style, isSelected, isSilhouette } of batches) {
         if (!isSelected && style.thickness <= 0) continue;
         const { positions, distances } = this.chainEdges(body.vertices, edges);
         if (!positions.length) continue;
@@ -138,6 +132,7 @@ export class BodyOutlineLines {
         const line = new LineSegments2(geometry, material);
         line.userData.isEdgeLine = true;
         line.userData.isBodyOutline = true;
+        line.userData.isBodySilhouette = isSilhouette;
         line.userData.bodyIndex = bodyIndex;
         line.userData.isSelectionHighlight = isSelected;
         if (isSelected) line.layers.set(1);
