@@ -624,6 +624,7 @@ function createFaceMaterial(
       polygonOffsetFactor: 1,
       polygonOffsetUnits: 1,
     });
+  material.userData.shadingIntensity = intensity;
   // Writing logarithmic gl_FragDepth bypasses the hardware polygon offset.
   material.onBeforeCompile = (shader) => {
     if (intensity > 0 && intensity < 1) {
@@ -656,6 +657,99 @@ function getShadingIntensity(shading: ShadingMode | number): number {
   if (shading === "flat") return 0;
   if (shading === "original") return 1;
   return THREE.MathUtils.clamp(Number.isFinite(shading) ? shading : 0, 0, 1);
+}
+
+export interface GeometryAppearance {
+  faceColor: number | undefined;
+  edgeThickness: number;
+  edgeThicknessOverrides: [number, number][];
+  outlines: [number, BodyOutlineStyle][];
+  silhouettes: [number, BodyOutlineStyle][];
+  faces: {
+    id: string;
+    color: number;
+    baseColor: number;
+    selected: boolean;
+    opacity: number;
+    shading: number;
+    faceColor: number | undefined;
+    faceOpacity: number | undefined;
+    selectionColorApplied: boolean | undefined;
+  }[];
+  edges: { id: string; color: number; thickness: number; dashSize: number }[];
+}
+
+export function captureGeometryAppearance(group: THREE.Group): GeometryAppearance {
+  const faces: GeometryAppearance["faces"] = [];
+  const edges: GeometryAppearance["edges"] = [];
+  group.traverse((object) => {
+    if (object instanceof LineSegments2 && object.userData.isEdgeLine && !object.userData.isSelectionHighlight) {
+      const material = object.material as LineMaterial;
+      edges.push({ id: object.uuid, color: material.color.getHex(), thickness: material.linewidth, dashSize: material.dashed ? material.dashSize : 0 });
+    } else if (object instanceof THREE.Mesh && !object.userData.isEdgeLine && !Array.isArray(object.material) &&
+      (object.material instanceof THREE.MeshBasicMaterial || object.material instanceof THREE.MeshStandardMaterial)) {
+      faces.push({
+        id: object.uuid, color: object.material.color.getHex(), opacity: object.material.opacity,
+        baseColor: object.userData.isBodyHidden
+          ? object.userData.hiddenFaceColor ?? object.userData.faceColor ?? group.userData.faceColor ?? FACE_COLOR
+          : object.userData.isSelected && !object.userData.isSelectionColorApplied
+            ? object.userData.faceColor ?? object.userData.selectionBaseFaceColor ?? group.userData.faceColor ?? FACE_COLOR
+            : object.material.color.getHex(),
+        selected: object.userData.isSelected === true,
+        shading: object.material.userData.shadingIntensity ?? 0,
+        faceColor: object.userData.faceColor, faceOpacity: object.userData.faceOpacity,
+        selectionColorApplied: object.userData.isSelectionColorApplied,
+      });
+    }
+  });
+  const copyStyles = (key: string): [number, BodyOutlineStyle][] =>
+    [...((group.userData[key] as Map<number, BodyOutlineStyle> | undefined) ?? new Map())]
+      .map(([index, value]) => [index, { ...value }]);
+  return {
+    faceColor: group.userData.faceColor,
+    edgeThickness: group.userData.edgeThickness,
+    edgeThicknessOverrides: [...group.userData.edgeThicknessOverrides],
+    outlines: copyStyles("bodyOutlines"), silhouettes: copyStyles("bodySilhouettes"),
+    faces, edges,
+  };
+}
+
+export function restoreGeometryAppearance(group: THREE.Group, state: GeometryAppearance): void {
+  group.userData.faceColor = state.faceColor;
+  group.userData.edgeThickness = state.edgeThickness;
+  group.userData.edgeThicknessOverrides = new Map(state.edgeThicknessOverrides);
+  group.userData.bodyOutlines = new Map(state.outlines.map(([index, value]) => [index, { ...value }]));
+  group.userData.bodySilhouettes = new Map(state.silhouettes.map(([index, value]) => [index, { ...value }]));
+  const faces = new Map(state.faces.map((face) => [face.id, face]));
+  const edges = new Map(state.edges.map((edge) => [edge.id, edge]));
+  group.traverse((object) => {
+    const face = faces.get(object.uuid);
+    if (face && object instanceof THREE.Mesh && !Array.isArray(object.material)) {
+      const selected = object.userData.isSelected === true;
+      const color = selected === face.selected
+        ? face.color
+        : selected ? SELECTED_FACE_COLOR : face.baseColor;
+      object.material.dispose();
+      object.material = createFaceMaterial(face.shading, color, face.opacity);
+      object.userData.faceColor = face.faceColor;
+      object.userData.faceOpacity = face.faceOpacity;
+      object.userData.isSelectionColorApplied = selected === face.selected ? face.selectionColorApplied : false;
+      if (selected) object.userData.selectionBaseFaceColor = face.baseColor;
+      if (object.userData.isBodyHidden) object.userData.hiddenFaceColor = face.baseColor;
+    }
+    const edge = edges.get(object.uuid);
+    if (edge && object instanceof LineSegments2) {
+      const material = object.material as LineMaterial;
+      material.color.setHex(edge.color);
+      material.linewidth = edge.thickness;
+      if (edge.dashSize > 0 && !object.geometry.getAttribute("instanceDistanceStart")) object.computeLineDistances();
+      material.dashed = edge.dashSize > 0;
+      material.dashSize = edge.dashSize;
+      material.gapSize = edge.dashSize;
+      updateEdgeVisibility(object, edge.thickness, group.userData.showSmoothEdges !== false);
+    }
+  });
+  setGeometryGroupEdgeSelection(group, [...group.userData.selectedEdgeIndices]);
 }
 
 function setFaceMaterialOpacity(
@@ -1498,6 +1592,8 @@ export function createStepRenderer(
   setSelectedOutlines(bodyIndices: readonly number[], silhouette?: boolean): void;
   setBodyOutlineStyle(style: Partial<BodyOutlineStyle>, bodyIndices: readonly number[], silhouette?: boolean): void;
   setStyleState(style: StyleState): void;
+  captureAppearance(): { geometry: GeometryAppearance | undefined; shading: number; edgeThickness: number; edgeDashSize: number };
+  restoreAppearance(state: { geometry: GeometryAppearance | undefined; shading: number; edgeThickness: number; edgeDashSize: number }): void;
   setBackgroundColor(color: number): void;
   setFaceColor(color: number, faceIndices: readonly number[]): void;
   getFaceStyle(faceIndex: number): { color: number; opacity: number } | undefined;
@@ -1927,6 +2023,16 @@ export function createStepRenderer(
     setShadingMode,
     setShadingIntensity,
     setStyleState,
+    captureAppearance: () => ({
+      geometry: geometryGroup ? captureGeometryAppearance(geometryGroup) : undefined,
+      shading: shadingIntensity, edgeThickness, edgeDashSize,
+    }),
+    restoreAppearance: (state) => {
+      shadingIntensity = state.shading;
+      edgeThickness = state.edgeThickness;
+      edgeDashSize = state.edgeDashSize;
+      if (geometryGroup && state.geometry) restoreGeometryAppearance(geometryGroup, state.geometry);
+    },
     setBackgroundColor: (color) => background.set(color),
     setFaceColor,
     getFaceStyle: (faceIndex) => geometryGroup ? getGeometryGroupFaceStyle(geometryGroup, faceIndex) : undefined,

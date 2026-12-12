@@ -57,3 +57,17 @@ test("failed operations preserve history and successful new commands clear redo"
   assert.equal(await manager.redo(), false);
   assert.deepEqual(history, ["execute", "undo", "execute", "undo", "execute"]);
 });
+
+test("no-op commands preserve redo and clearing history disables navigation", async () => {
+  const manager = new CommandManager();
+  const command = { execute() {}, undo() {} };
+  await manager.execute(command);
+  assert.equal(manager.canUndo, true);
+  await manager.undo();
+  await manager.execute({ ...command, isNoop: () => true });
+  assert.equal(manager.canUndo, false);
+  assert.equal(manager.canRedo, true);
+  manager.clear();
+  assert.equal(manager.canRedo, false);
+  assert.equal(await manager.redo(), false);
+});
