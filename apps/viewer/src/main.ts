@@ -159,7 +159,7 @@ edgeThicknessControl.className = "edge-thickness-control";
 const edgeThicknessSlider = document.createElement("input");
 edgeThicknessSlider.type = "range";
 edgeThicknessSlider.min = "0";
-edgeThicknessSlider.max = "5";
+edgeThicknessSlider.max = "10";
 edgeThicknessSlider.step = "0.1";
 edgeThicknessSlider.value = "1";
 edgeThicknessSlider.setAttribute("aria-label", "Edge Line");
