@@ -4,10 +4,17 @@ import { TrackballControls } from "three/addons/controls/TrackballControls.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
+import {
+  createDepthBiasedLineMaterial,
+  DEFAULT_EDGE_DEPTH_BIAS,
+  type EdgeDepthBiasUniform,
+} from "./edge-depth-bias.ts";
 import { BodySilhouettePass, type BodyOutlineStyle } from "./body-silhouette.ts";
 import { BodyOutlineLines } from "./body-outline-lines.ts";
 import { capturePng, pngOutlineScale } from "./png.ts";
 import type { CameraProjection, StyleState, ViewState } from "@browser-step/core";
+
+export { DEFAULT_EDGE_DEPTH_BIAS } from "./edge-depth-bias.ts";
 
 export interface TriangleMesh {
   positions: Float32Array;
@@ -471,33 +478,14 @@ function getSelectionHighlightThickness(edgeThickness: number): number {
 
 const DEFAULT_BODY_OUTLINE_STYLE: BodyOutlineStyle = { color: 0x000000, thickness: 0, dashSize: 0 };
 
-export const DEFAULT_EDGE_DEPTH_BIAS = 0.5;
-
-function createEdgeLineMaterial(thickness: number, depthBias: { value: number }): LineMaterial {
-  const material = new LineMaterial({
+function createEdgeLineMaterial(thickness: number, edgeDepthBias: EdgeDepthBiasUniform): LineMaterial {
+  return createDepthBiasedLineMaterial({
     color: EDGE_COLOR,
     linewidth: thickness,
     transparent: false,
     depthTest: true,
     depthWrite: true,
-  });
-  material.uniforms.edgeDepthBias = depthBias;
-  material.vertexShader = material.vertexShader
-    .replace("uniform float linewidth;", "uniform float linewidth;\n\t\tuniform float edgeDepthBias;")
-    .replace(
-      "#include <logdepthbuf_vertex>",
-      `// Move only the depth, leaving the screen-space line and picking geometry unchanged.
-      float unitsPerPixel = 2.0 / (projectionMatrix[1][1] * max(resolution.y, 1.0));
-      float bias = edgeDepthBias * linewidth * unitsPerPixel;
-      if (perspective) bias = min(bias * max(-mvPosition.z, 0.0), max(-mvPosition.z, 0.0) * 0.5);
-      vec4 biasedClip = projectionMatrix * vec4(mvPosition.xy, mvPosition.z + bias, 1.0);
-      gl_Position.z = biasedClip.z / biasedClip.w * gl_Position.w;
-      #include <logdepthbuf_vertex>
-      #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
-        if (perspective) vFragDepth = 1.0 + max(-mvPosition.z - bias, 0.0);
-      #endif`,
-    );
-  return material;
+  }, edgeDepthBias);
 }
 
 export function createGeometryGroup(
@@ -1687,6 +1675,8 @@ export function createStepRenderer(
   let selectedEdgeIndices: readonly number[] = [];
   let edgeThickness = 1;
   const edgeDepthBias = { value: DEFAULT_EDGE_DEPTH_BIAS };
+  silhouettePass.setEdgeDepthBias(edgeDepthBias);
+  outlineLines.setEdgeDepthBias(edgeDepthBias);
   let edgeDashSize = 0;
   let showSmoothEdges = true;
   let animationFrame = 0;
@@ -2093,6 +2083,7 @@ export function createStepRenderer(
     setEdgeThickness,
     setEdgeDepthBias: (bias) => {
       edgeDepthBias.value = Math.max(Number.isFinite(bias) ? bias : 0, 0);
+      silhouettePass.setEdgeDepthBias(edgeDepthBias);
     },
     setShowSmoothEdges,
     exportPng: (transparent) => capturePng(renderer, scene, render, resizeRenderBuffers, transparent),

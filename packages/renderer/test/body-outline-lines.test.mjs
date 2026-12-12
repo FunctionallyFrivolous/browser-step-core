@@ -29,6 +29,8 @@ function outline(group) {
 
 test("outlines are body-space depth-tested lines with model-space dash distances", () => {
   const { group, camera, outlines } = fixture();
+  const edgeDepthBias = { value: 1.25 };
+  outlines.setEdgeDepthBias(edgeDepthBias);
   outlines.update(camera, 800, 600);
   outlines.attach();
   const line = outline(group);
@@ -37,6 +39,8 @@ test("outlines are body-space depth-tested lines with model-space dash distances
   assert.equal(line.material.linewidth, 2);
   assert.equal(line.material.depthTest, true);
   assert.equal(line.material.depthWrite, true);
+  assert.equal(line.material.uniforms.edgeDepthBias, edgeDepthBias);
+  assert.match(line.material.vertexShader, /edgeDepthBias \* linewidth \* unitsPerPixel/);
   assert.equal(line.material.dashSize, 0.25);
   assert.equal(line.geometry.instanceCount, 4);
   assert.deepEqual(Array.from(line.geometry.attributes.instanceDistanceStart.data.array), [0, 2, 2, 4, 4, 6, 6, 8]);
@@ -141,6 +145,8 @@ test("silhouettes are contours within one face, not open or shared face boundari
   const camera = new THREE.OrthographicCamera(-4, 4, 4, -4, 0.1, 100);
   camera.position.z = 10;
   const outlines = new BodyOutlineLines();
+  const edgeDepthBias = { value: 1.25 };
+  outlines.setEdgeDepthBias(edgeDepthBias);
   outlines.setGroup(group);
   const lines = () => group.children.filter((child) => child.userData.isBodyOutline);
 
@@ -150,6 +156,8 @@ test("silhouettes are contours within one face, not open or shared face boundari
   const silhouette = lines().find((line) => line.material.color.getHex() === 0xabcdef);
   assert.equal(silhouette.geometry.instanceCount, 1);
   assert.equal(silhouette.material.linewidth, 2);
+  assert.equal(silhouette.material.uniforms.edgeDepthBias, edgeDepthBias);
+  assert.match(silhouette.material.vertexShader, /edgeDepthBias \* linewidth \* unitsPerPixel/);
   assert.equal(silhouette.material.dashSize, 0.5);
   assert.equal(silhouette.material.depthTest, true);
   assert.equal(lines().find((line) => line !== silhouette).geometry.instanceCount, 5);
