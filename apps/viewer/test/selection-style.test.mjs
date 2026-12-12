@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AppearanceEdit, updateEdgeStyleControls, updateFaceStyleControls } from "../src/selection-style.ts";
 
-test("keeps appearance previews active until color changes or slider pointers are released", () => {
+test("keeps color picker previews active across focus changes until closed", () => {
   const document = new EventTarget();
   const color = Object.assign(new EventTarget(), { type: "color" });
   const slider = Object.assign(new EventTarget(), { type: "range" });
@@ -12,6 +12,10 @@ test("keeps appearance previews active until color changes or slider pointers ar
   edit.bind(slider);
   const pointer = (type, id) => Object.assign(new Event(type), { pointerId: id });
 
+  color.dispatchEvent(pointer("pointerdown", 1));
+  assert.deepEqual(changes, [true]);
+  document.dispatchEvent(new Event("focusin"));
+  assert.deepEqual(changes, [true]);
   color.dispatchEvent(new Event("input"));
   color.dispatchEvent(new Event("input"));
   assert.deepEqual(changes, [true]);
@@ -32,6 +36,8 @@ test("keeps appearance previews active until color changes or slider pointers ar
   document.dispatchEvent(pointer("pointercancel", 9));
   color.dispatchEvent(new Event("input"));
   document.dispatchEvent(new Event("focusin"));
+  assert.deepEqual(changes, [true, false, true, false, true, false, true, false, true]);
+  color.dispatchEvent(new Event("change"));
   assert.deepEqual(changes, [true, false, true, false, true, false, true, false, true, false]);
 });
 

@@ -15,6 +15,7 @@ type Controls = {
 export class AppearanceEdit {
   private active?: EventTarget;
   private pointerId?: number;
+  private keepActiveOnFocusChange = false;
   private readonly setEditing: (editing: boolean) => void;
 
   constructor(
@@ -26,7 +27,7 @@ export class AppearanceEdit {
       if (event.target !== this.active) this.finish();
     }, true);
     document.addEventListener("focusin", (event) => {
-      if (event.target !== this.active) this.finish();
+      if (event.target !== this.active && !this.keepActiveOnFocusChange) this.finish();
     });
     const release = (event: Event) => {
       if (this.pointerId !== undefined && (event as PointerEvent).pointerId === this.pointerId) this.finish();
@@ -40,12 +41,13 @@ export class AppearanceEdit {
       if (this.active === input) return;
       this.finish();
       this.active = input;
+      this.keepActiveOnFocusChange = input.type === "color";
       this.setEditing(true);
     };
-    if (input.type === "range") {
+    if (input.type === "range" || input.type === "color") {
       input.addEventListener("pointerdown", (event) => {
         start();
-        this.pointerId = event.pointerId;
+        if (input.type === "range") this.pointerId = event.pointerId;
       });
     }
     input.addEventListener("input", start);
@@ -58,6 +60,7 @@ export class AppearanceEdit {
     if (!this.active) return;
     this.active = undefined;
     this.pointerId = undefined;
+    this.keepActiveOnFocusChange = false;
     this.setEditing(false);
   }
 }
