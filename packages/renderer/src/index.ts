@@ -471,12 +471,42 @@ function getSelectionHighlightThickness(edgeThickness: number): number {
 
 const DEFAULT_BODY_OUTLINE_STYLE: BodyOutlineStyle = { color: 0x000000, thickness: 0, dashSize: 0 };
 
+export const DEFAULT_EDGE_DEPTH_BIAS = 0.5;
+
+function createEdgeLineMaterial(thickness: number, depthBias: { value: number }): LineMaterial {
+  const material = new LineMaterial({
+    color: EDGE_COLOR,
+    linewidth: thickness,
+    transparent: false,
+    depthTest: true,
+    depthWrite: true,
+  });
+  material.uniforms.edgeDepthBias = depthBias;
+  material.vertexShader = material.vertexShader
+    .replace("uniform float linewidth;", "uniform float linewidth;\n\t\tuniform float edgeDepthBias;")
+    .replace(
+      "#include <logdepthbuf_vertex>",
+      `// Move only the depth, leaving the screen-space line and picking geometry unchanged.
+      float unitsPerPixel = 2.0 / (projectionMatrix[1][1] * max(resolution.y, 1.0));
+      float bias = edgeDepthBias * linewidth * unitsPerPixel;
+      if (perspective) bias = min(bias * max(-mvPosition.z, 0.0), max(-mvPosition.z, 0.0) * 0.5);
+      vec4 biasedClip = projectionMatrix * vec4(mvPosition.xy, mvPosition.z + bias, 1.0);
+      gl_Position.z = biasedClip.z / biasedClip.w * gl_Position.w;
+      #include <logdepthbuf_vertex>
+      #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
+        if (perspective) vFragDepth = 1.0 + max(-mvPosition.z - bias, 0.0);
+      #endif`,
+    );
+  return material;
+}
+
 export function createGeometryGroup(
   meshes: TriangleMesh[],
   shadingMode: ShadingMode | number = "flat",
   opacity = DEFAULT_FACE_OPACITY,
   edgeThickness = 1,
   showSmoothEdges = true,
+  edgeDepthBias = { value: DEFAULT_EDGE_DEPTH_BIAS },
 ): THREE.Group {
   const group = new THREE.Group();
   const outlines = new Map<number, BodyOutlineStyle>();
@@ -512,13 +542,7 @@ export function createGeometryGroup(
       if (!hasTopologicalEdgeGeometry) {
         const boundary = new LineSegments2(
           geometry,
-          new LineMaterial({
-            color: EDGE_COLOR,
-            linewidth: clampedEdgeThickness,
-            transparent: false,
-            depthTest: true,
-            depthWrite: true,
-          }),
+          createEdgeLineMaterial(clampedEdgeThickness, edgeDepthBias),
         );
         boundary.userData.isEdgeLine = true;
         boundary.userData.faceIndex = mesh.faceIndex;
@@ -559,13 +583,7 @@ export function createGeometryGroup(
         new LineSegmentsGeometry().setPositions(
           createLineSegmentsFromPolyline(edge.positions),
         ),
-        new LineMaterial({
-          color: EDGE_COLOR,
-          linewidth: clampedEdgeThickness,
-          transparent: false,
-          depthTest: true,
-          depthWrite: true,
-        }),
+        createEdgeLineMaterial(clampedEdgeThickness, edgeDepthBias),
       );
       line.userData.isEdgeLine = true;
       line.userData.isTopologicalEdgeLine = true;
@@ -1629,6 +1647,7 @@ export function createStepRenderer(
   setShadingMode(shadingMode: ShadingMode): void;
   setShadingIntensity(intensity: number, bodyIndices?: readonly number[]): void;
   setEdgeThickness(edgeThickness: number, edgeIndices?: readonly number[]): void;
+  setEdgeDepthBias(bias: number): void;
   setShowSmoothEdges(showSmoothEdges: boolean): void;
   exportPng(transparent: boolean): string;
   dispose(): void;
@@ -1667,6 +1686,7 @@ export function createStepRenderer(
   let selectedFaceIndices: readonly number[] = [];
   let selectedEdgeIndices: readonly number[] = [];
   let edgeThickness = 1;
+  const edgeDepthBias = { value: DEFAULT_EDGE_DEPTH_BIAS };
   let edgeDashSize = 0;
   let showSmoothEdges = true;
   let animationFrame = 0;
@@ -1988,6 +2008,7 @@ export function createStepRenderer(
       DEFAULT_FACE_OPACITY,
       edgeThickness,
       showSmoothEdges,
+      edgeDepthBias,
     );
     geometryGroup.userData.appearanceEditing = appearanceEditing;
     geometryGroup.userData.edgeLineResolution = {
@@ -2070,6 +2091,9 @@ export function createStepRenderer(
     getEdgeDashSize,
     setFaceOpacity,
     setEdgeThickness,
+    setEdgeDepthBias: (bias) => {
+      edgeDepthBias.value = Math.max(Number.isFinite(bias) ? bias : 0, 0);
+    },
     setShowSmoothEdges,
     exportPng: (transparent) => capturePng(renderer, scene, render, resizeRenderBuffers, transparent),
     dispose() {

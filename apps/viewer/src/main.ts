@@ -10,6 +10,7 @@ import {
   alignViewToNormal,
   createStepRenderer,
   DEFAULT_BACKGROUND_COLOR,
+  DEFAULT_EDGE_DEPTH_BIAS,
   type CameraProjection,
   type OrbitMode,
   type SelectionScope,
@@ -172,6 +173,18 @@ edgeThicknessControl.append(
   edgeThicknessValue,
 );
 
+const edgeDepthBiasControl = document.createElement("label");
+const edgeDepthBiasSlider = document.createElement("input");
+edgeDepthBiasSlider.type = "range";
+edgeDepthBiasSlider.min = "0";
+edgeDepthBiasSlider.max = "3";
+edgeDepthBiasSlider.step = "0.05";
+edgeDepthBiasSlider.value = String(DEFAULT_EDGE_DEPTH_BIAS);
+edgeDepthBiasSlider.setAttribute("aria-label", "Edge depth bias (temporary)");
+const edgeDepthBiasValue = document.createElement("output");
+edgeDepthBiasValue.textContent = edgeDepthBiasSlider.value;
+edgeDepthBiasControl.append("Edge depth bias (temporary)", edgeDepthBiasSlider, edgeDepthBiasValue);
+
 const edgeDashControl = document.createElement("label");
 edgeDashControl.className = "edge-dash-control";
 const edgeDashSlider = document.createElement("input");
@@ -255,6 +268,7 @@ controls.append(
   backgroundColorControl,
   opacityControl,
   edgeThicknessControl,
+  edgeDepthBiasControl,
   edgeDashControl,
   projectionSelect,
   orbitModeControl,
@@ -339,6 +353,11 @@ const renderer = createStepRenderer(viewport, (faceIndex, bodyIndex, edgeIndex) 
   } finally {
     updatingViewFromRenderer = false;
   }
+});
+
+edgeDepthBiasSlider.addEventListener("input", () => {
+  renderer.setEdgeDepthBias(Number(edgeDepthBiasSlider.value));
+  edgeDepthBiasValue.textContent = edgeDepthBiasSlider.value;
 });
 
 function setSnapViewMode(enabled: boolean): void {

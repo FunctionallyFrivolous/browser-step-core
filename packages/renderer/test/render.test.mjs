@@ -336,6 +336,42 @@ test("creates a Three.js mesh for each tessellated face", () => {
   disposeGroup(group);
 });
 
+test("biases regular boundary and topological edge depth using their own width", () => {
+  const bias = { value: 0.5 };
+  const mesh = {
+    faceIndex: 4,
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+    indices: new Uint32Array([0, 1, 2]),
+  };
+  for (const edges of [undefined, [
+    { edgeIndex: 9, positions: new Float32Array([0, 0, 0, 1, 0, 0]) },
+    { edgeIndex: 10, positions: new Float32Array([0, 0, 0, 0, 1, 0]) },
+  ]]) {
+    const group = createGeometryGroup([{ ...mesh, edges }], "flat", 0.5, 1, true, bias);
+    const lines = group.children.filter((child) =>
+      child.userData.isEdgeLine && !child.userData.isSelectionHighlight);
+    const highlight = getSelectionHighlights(group)[0];
+    assert.ok(lines.length > 0);
+    for (const line of lines) {
+      assert.equal(line.material.uniforms.edgeDepthBias, bias);
+      assert.match(line.material.vertexShader, /edgeDepthBias \* linewidth \* unitsPerPixel/);
+      assert.match(line.material.vertexShader, /projectionMatrix\[1\]\[1\].*resolution\.y/);
+      assert.match(line.material.vertexShader, /if \(perspective\) bias = min\(bias \* max\(-mvPosition\.z/);
+      assert.match(line.material.vertexShader, /gl_Position\.z = biasedClip\.z/);
+      assert.match(line.material.vertexShader, /vFragDepth = 1\.0 \+ max\(-mvPosition\.z - bias/);
+      assert.equal(line.material.depthTest, true);
+    }
+    assert.equal(highlight.material.uniforms.edgeDepthBias, undefined);
+    if (edges) {
+      setGeometryGroupEdgeThickness(group, 4, [9]);
+      assert.deepEqual(lines.map((line) => line.material.linewidth), [4, 1]);
+    }
+    bias.value = 1.25;
+    assert.ok(lines.every((line) => line.material.uniforms.edgeDepthBias.value === 1.25));
+    disposeGroup(group);
+  }
+});
+
 test("ignores nearby boundary lines when picking faces", () => {
   const group = createGeometryGroup([
     {
