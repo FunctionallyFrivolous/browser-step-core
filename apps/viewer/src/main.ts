@@ -4,6 +4,7 @@ import {
   SelectionModel,
   StyleStateModel,
   ViewStateModel,
+  type Command,
 } from "@browser-step/core";
 import {
   alignViewToNormal,
@@ -16,7 +17,7 @@ import {
 import { defaultSample, sampleModels } from "@browser-step/samples";
 import { updateEdgeStyleControls, updateFaceStyleControls } from "./selection-style";
 import { getContourStyleTargets, getEdgeGroup, getEdgeGroupBodies } from "./edge-groups";
-import { snapshotCommand } from "./history";
+import { InputHistory, snapshotCommand } from "./history";
 
 const app = document.querySelector<HTMLDivElement>("#app");
 
@@ -401,13 +402,22 @@ function updateHistoryButtons(): void {
   redoButton.disabled = !commandManager.canRedo;
 }
 
-function record<T>(capture: () => T, restore: (state: T) => void, change: () => void): void {
-  void commandManager.execute(snapshotCommand(capture, restore, () => {
-    change();
-    syncControlValues();
-  })).then(updateHistoryButtons).catch((error: unknown) => {
+let lastCommand: Promise<void> = Promise.resolve();
+function executeCommand(command: Command): void {
+  lastCommand = commandManager.execute(command).then(updateHistoryButtons).catch((error: unknown) => {
     status.textContent = error instanceof Error ? error.message : "The action failed.";
   });
+}
+
+const inputHistory = new InputHistory(executeCommand);
+document.addEventListener("pointerdown", (event) => inputHistory.finishOther(event.target), true);
+document.addEventListener("focusin", (event) => inputHistory.finishOther(event.target));
+
+function record<T>(capture: () => T, restore: (state: T) => void, change: () => void): void {
+  executeCommand(snapshotCommand(capture, restore, () => {
+    change();
+    syncControlValues();
+  }));
 }
 
 function restoreHiddenBodies(bodyIndices: number[]): void {
@@ -436,12 +446,24 @@ function restoreAppearance(state: ReturnType<typeof captureAppearance>): void {
   restoreControlValues(state.controls);
 }
 
-function recordAppearance(change: () => void): void {
-  record(captureAppearance, restoreAppearance, change);
+function bindHistoryInput<T>(
+  input: HTMLInputElement, capture: () => T, restore: (state: T) => void, change: () => void,
+): void {
+  input.addEventListener("input", () => inputHistory.preview(input, capture, restore, () => {
+    change();
+    syncControlValues();
+  }));
+  input.addEventListener("change", () => inputHistory.finish(input));
+}
+
+function bindAppearanceInput(input: HTMLInputElement, change: () => void): void {
+  bindHistoryInput(input, captureAppearance, restoreAppearance, change);
 }
 
 async function navigateHistory(direction: "undo" | "redo"): Promise<void> {
   try {
+    inputHistory.finish();
+    await lastCommand;
     await commandManager[direction]();
     updateHistoryButtons();
   } catch (error) {
@@ -466,10 +488,12 @@ window.addEventListener("keydown", (event) => {
 function updateSelectedFaceControls(faceIndex: number): void {
   updateFaceStyleControls(styleControls, renderer.getFaceStyle(faceIndex));
   updateEdgeStyleControls(styleControls, renderer.getFaceEdgeStyle(faceIndex));
+  syncControlValues();
 }
 
 function updateSelectedEdgeControls(edgeIndex: number): void {
   updateEdgeStyleControls(styleControls, renderer.getEdgeStyle(edgeIndex));
+  syncControlValues();
 }
 
 function updateSelectionStatus(): void {
@@ -630,38 +654,37 @@ freeOrbitToggle.addEventListener("change", () => {
   const mode: OrbitMode = freeOrbitToggle.checked ? "free" : "constrained";
   renderer.setOrbitMode(mode);
 });
-shadingSlider.addEventListener("input", () => recordAppearance(() => {
+bindAppearanceInput(shadingSlider, () => {
   const intensity = Number(shadingSlider.value);
   renderer.setShadingIntensity(intensity, getSelectedBodyIndices());
   shadingValue.value = `${Math.round(intensity * 100)}%`;
   shadingValue.textContent = shadingValue.value;
-}));
-faceColorInput.addEventListener("input", () => recordAppearance(() => {
+});
+bindAppearanceInput(faceColorInput, () => {
   const color = Number.parseInt(faceColorInput.value.slice(1), 16);
   const selectedFaces = selection.selectedFaces;
   renderer.setFaceColor(color, selectedFaces);
   if (selectedFaces.length === 0) {
     style.setState({ ...style.state, faceColor: color });
   }
-}));
-edgeColorInput.addEventListener("input", () => recordAppearance(() => {
+});
+bindAppearanceInput(edgeColorInput, () => {
   const color = Number.parseInt(edgeColorInput.value.slice(1), 16);
   if (!selectedEdgeGroup || ((selectedEdgeGroup === "hard" || selectedEdgeGroup === "soft") && selectedEdgeIndices.size > 0)) {
     renderer.setEdgeColor(color, selection.selectedFaces, [...selectedEdgeIndices]);
   }
   setContourStyle({ color });
-}));
-let backgroundColor = DEFAULT_BACKGROUND_COLOR;
-backgroundColorInput.addEventListener("input", () => {
-  const color = Number.parseInt(backgroundColorInput.value.slice(1), 16);
-  const apply = (value: number) => {
-    backgroundColor = value;
-    backgroundColorInput.value = `#${value.toString(16).padStart(6, "0")}`;
-    renderer.setBackgroundColor(value);
-  };
-  record(() => backgroundColor, apply, () => apply(color));
 });
-opacitySlider.addEventListener("input", () => recordAppearance(() => {
+let backgroundColor = DEFAULT_BACKGROUND_COLOR;
+function setBackgroundColor(value: number): void {
+  backgroundColor = value;
+  backgroundColorInput.value = `#${value.toString(16).padStart(6, "0")}`;
+  renderer.setBackgroundColor(value);
+}
+bindHistoryInput(backgroundColorInput, () => backgroundColor, setBackgroundColor, () => {
+  setBackgroundColor(Number.parseInt(backgroundColorInput.value.slice(1), 16));
+});
+bindAppearanceInput(opacitySlider, () => {
   const opacity = Number(opacitySlider.value);
   const selectedFaces = selection.selectedFaces;
   renderer.setFaceOpacity(opacity, selectedFaces);
@@ -670,8 +693,8 @@ opacitySlider.addEventListener("input", () => recordAppearance(() => {
   if (selectedFaces.length === 0) {
     style.setState({ ...style.state, opacity });
   }
-}));
-edgeThicknessSlider.addEventListener("input", () => recordAppearance(() => {
+});
+bindAppearanceInput(edgeThicknessSlider, () => {
   const thickness = Number(edgeThicknessSlider.value);
   const targetEdgeIndices = getSelectedEdgeIndices();
   if (!selectedEdgeGroup || ((selectedEdgeGroup === "hard" || selectedEdgeGroup === "soft") && selectedEdgeIndices.size > 0)) {
@@ -680,8 +703,8 @@ edgeThicknessSlider.addEventListener("input", () => recordAppearance(() => {
   setContourStyle({ thickness });
   edgeThicknessValue.value = `${thickness} px`;
   edgeThicknessValue.textContent = edgeThicknessValue.value;
-}));
-edgeDashSlider.addEventListener("input", () => recordAppearance(() => {
+});
+bindAppearanceInput(edgeDashSlider, () => {
   const size = Number(edgeDashSlider.value);
   const { faces, edges } = getEdgeDashTargets();
   if (!selectedEdgeGroup || ((selectedEdgeGroup === "hard" || selectedEdgeGroup === "soft") && edges.length > 0)) {
@@ -690,7 +713,7 @@ edgeDashSlider.addEventListener("input", () => recordAppearance(() => {
   setContourStyle({ dashSize: size });
   if (!selectedEdgeGroup && faces.length === 0 && edges.length === 0) globalEdgeDashSize = size;
   updateEdgeDashControl();
-}));
+});
 function selectEdgeGroup(group: "hard" | "soft" | "outline" | "silhouette"): void {
   const targetBodies = getEdgeGroupBodies(getVisibleBodyIndices(), getSelectedBodyIndices());
   const targetFaces = targetBodies.flatMap((bodyIndex) => bodyFaces.get(bodyIndex) ?? []);
@@ -709,6 +732,7 @@ function selectEdgeGroup(group: "hard" | "soft" | "outline" | "silhouette"): voi
     selectedOutlineIndices = renderer.getBodyOutlines().filter((bodyIndex) => targetBodySet.has(bodyIndex));
     renderer.setSelectedOutlines(selectedOutlineIndices, group === "silhouette");
     updateEdgeStyleControls(styleControls, renderer.getBodyOutlineStyle(selectedOutlineIndices[0], group === "silhouette"));
+    syncControlValues();
   } else {
     for (const edgeIndex of getEdgeGroup(group, targetEdges, session.getSmoothEdges())) {
       selectedEdgeIndices.add(edgeIndex);
@@ -747,6 +771,7 @@ async function loadModel(name: string, readData: () => Promise<ArrayBuffer>): Pr
 
   try {
     await session.load(await readData());
+    inputHistory.cancel();
     commandManager.clear();
     updateHistoryButtons();
     const meshes = session.tessellation;

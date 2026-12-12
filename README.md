@@ -36,8 +36,8 @@ and switches to edge selection, so their appearance can be edited together.
 The **Background color** control changes the model viewport background without
 changing the model.
 Use **Undo** and **Redo** (or Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z) for appearance,
-background, selection, body visibility, and projection changes. Loading another
-model clears the history.
+background, body visibility, and projection changes. Color picker and slider
+adjustments are recorded once when completed. Loading another model clears the history.
 Use **Export PNG** to download the current view. Select **Transparent PNG
 background** to export without the background while preserving face opacity.
 Exports preserve the viewport aspect ratio and target 4096 pixels on the longer

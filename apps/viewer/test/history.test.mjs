@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CommandManager } from "../../../packages/core/src/index.ts";
-import { snapshotCommand } from "../src/history.ts";
+import { InputHistory, snapshotCommand } from "../src/history.ts";
 
 test("visibility history restores hidden bodies without restoring selection", async () => {
   const manager = new CommandManager();
@@ -29,4 +29,64 @@ test("visibility history restores hidden bodies without restoring selection", as
   await manager.undo();
   await manager.undo();
   assert.deepEqual(state, { hidden: [], color: 1 });
+});
+
+test("groups live color and slider previews into one command per completed interaction", async () => {
+  const manager = new CommandManager();
+  let pending;
+  const history = new InputHistory((command) => { pending = manager.execute(command); });
+  const color = new EventTarget();
+  const slider = new EventTarget();
+  let state = { color: 0, opacity: 1 };
+  const capture = () => structuredClone(state);
+  const restore = (value) => { state = structuredClone(value); };
+  const preview = (target, patch) => history.preview(target, capture, restore, () => Object.assign(state, patch));
+
+  preview(color, { color: 1 });
+  preview(color, { color: 2 });
+  preview(color, { color: 3 });
+  history.finishOther(color);
+  assert.equal(manager.canUndo, false);
+  assert.equal(state.color, 3);
+  history.finishOther(slider);
+  await pending;
+  preview(slider, { opacity: 0.8 });
+  preview(slider, { opacity: 0.4 });
+  preview(slider, { opacity: 0.2 });
+  history.finish(slider);
+  await pending;
+  await manager.undo();
+  assert.deepEqual(state, { color: 3, opacity: 1 });
+  await manager.undo();
+  assert.deepEqual(state, { color: 0, opacity: 1 });
+  assert.equal(await manager.undo(), false);
+  await manager.redo();
+  await manager.redo();
+  assert.deepEqual(state, { color: 3, opacity: 0.2 });
+});
+
+test("no-op previews preserve redo and canceled interactions cannot cross model loads", async () => {
+  const manager = new CommandManager();
+  let pending;
+  const history = new InputHistory((command) => { pending = manager.execute(command); });
+  const input = new EventTarget();
+  let value = 0;
+  const preview = (next) => history.preview(input, () => value, (state) => { value = state; }, () => { value = next; });
+
+  preview(1);
+  history.finish(input);
+  await pending;
+  await manager.undo();
+  preview(2);
+  preview(0);
+  history.finish(input);
+  await pending;
+  assert.equal(manager.canRedo, true);
+  preview(3);
+  history.cancel();
+  manager.clear();
+  value = 10;
+  history.finish(input);
+  assert.equal(manager.canUndo, false);
+  assert.equal(value, 10);
 });
