@@ -1552,7 +1552,7 @@ export function renderSceneWithOutlines(
     renderSceneWithDepthPrepass(renderer, scene, camera, geometryGroup, clearPrepassDepth);
     renderOutlines();
 
-    if (!geometryGroup?.visible || !geometryGroup.children.some(
+    if (!geometryGroup?.visible || geometryGroup.userData.appearanceEditing || !geometryGroup.children.some(
       (object) => object.userData.isSelectionHighlight && object.visible,
     )) return;
 
@@ -1566,6 +1566,24 @@ export function renderSceneWithOutlines(
     }
   } finally {
     camera.layers.mask = cameraLayers;
+  }
+}
+
+export function renderWithSelectionColors(group: THREE.Group | undefined, render: () => void): void {
+  const colors = new Map<THREE.MeshBasicMaterial | THREE.MeshStandardMaterial, THREE.Color>();
+  group?.traverse((object) => {
+    if (!(object instanceof THREE.Mesh) || object.userData.isEdgeLine || !object.userData.isSelected ||
+        !(object.material instanceof THREE.MeshBasicMaterial || object.material instanceof THREE.MeshStandardMaterial)) return;
+    const material = object.material;
+    colors.set(material, material.color.clone());
+    material.color.set(group.userData.appearanceEditing
+      ? object.userData.faceColor ?? object.userData.selectionBaseFaceColor ?? group.userData.faceColor ?? FACE_COLOR
+      : SELECTED_FACE_COLOR);
+  });
+  try {
+    render();
+  } finally {
+    for (const [material, color] of colors) material.color.copy(color);
   }
 }
 
@@ -1583,6 +1601,7 @@ export function createStepRenderer(
   renderMeshes(meshes: TriangleMesh[], style: StyleState): void;
   setSelectedFaces(faceIndices: readonly number[]): void;
   setSelectedEdges(edgeIndices: readonly number[]): void;
+  setAppearanceEditing(editing: boolean): void;
   getEdgeIndicesForFaces(faceIndices: readonly number[]): number[];
   setSelectionScope(scope: SelectionScope): void;
   setFacePickingOnly(enabled: boolean): void;
@@ -1642,6 +1661,7 @@ export function createStepRenderer(
     orbitMode,
   );
   let geometryGroup: THREE.Group | undefined;
+  let appearanceEditing = false;
   let shadingIntensity = 0;
   let selectionScope: SelectionScope = "object";
   let selectedFaceIndices: readonly number[] = [];
@@ -1697,16 +1717,18 @@ export function createStepRenderer(
   };
 
   const render = (transparent = false, lineScale = 1) => {
-    const size = renderer.getSize(new THREE.Vector2());
-    outlineLines.update(camera, size.x, size.y);
-    outlineLines.attach();
-    try {
-      renderSceneWithOutlines(renderer, scene, camera, geometryGroup, () => {
-        silhouettePass.render(renderer, camera, renderer.getPixelRatio() * outlineScale, lineScale * outlineScale, 1 / outlineScale, false);
-      }, transparent);
-    } finally {
-      outlineLines.detach();
-    }
+    renderWithSelectionColors(geometryGroup, () => {
+      const size = renderer.getSize(new THREE.Vector2());
+      outlineLines.update(camera, size.x, size.y);
+      outlineLines.attach();
+      try {
+        renderSceneWithOutlines(renderer, scene, camera, geometryGroup, () => {
+          silhouettePass.render(renderer, camera, renderer.getPixelRatio() * outlineScale, lineScale * outlineScale, 1 / outlineScale, false);
+        }, transparent);
+      } finally {
+        outlineLines.detach();
+      }
+    });
   };
 
   const draw = () => {
@@ -1967,6 +1989,7 @@ export function createStepRenderer(
       edgeThickness,
       showSmoothEdges,
     );
+    geometryGroup.userData.appearanceEditing = appearanceEditing;
     geometryGroup.userData.edgeLineResolution = {
       width: Math.max(container.clientWidth, 1),
       height: Math.max(container.clientHeight, 1),
@@ -2008,6 +2031,10 @@ export function createStepRenderer(
     renderMeshes,
     setSelectedFaces,
     setSelectedEdges,
+    setAppearanceEditing(editing) {
+      appearanceEditing = editing;
+      if (geometryGroup) geometryGroup.userData.appearanceEditing = editing;
+    },
     getEdgeIndicesForFaces: getSelectedEdgeIndicesForFaces,
     setSelectionScope,
     setFacePickingOnly,

@@ -15,7 +15,7 @@ import {
   type SelectionScope,
 } from "@browser-step/renderer";
 import { defaultSample, sampleModels } from "@browser-step/samples";
-import { updateEdgeStyleControls, updateFaceStyleControls } from "./selection-style";
+import { AppearanceEdit, updateEdgeStyleControls, updateFaceStyleControls } from "./selection-style";
 import { getContourStyleTargets, getEdgeGroup, getEdgeGroupBodies } from "./edge-groups";
 import { InputHistory, snapshotCommand } from "./history";
 
@@ -410,6 +410,10 @@ function executeCommand(command: Command): void {
 }
 
 const inputHistory = new InputHistory(executeCommand);
+const appearanceEdit = new AppearanceEdit(document, (editing, target) => {
+  renderer.setAppearanceEditing(editing);
+  if (!editing && target) inputHistory.finish(target);
+});
 document.addEventListener("pointerdown", (event) => inputHistory.finishOther(event.target), true);
 document.addEventListener("focusin", (event) => inputHistory.finishOther(event.target));
 
@@ -453,16 +457,18 @@ function bindHistoryInput<T>(
     change();
     syncControlValues();
   }));
-  input.addEventListener("change", () => inputHistory.finish(input));
+  if (input.type !== "color") input.addEventListener("change", () => inputHistory.finish(input));
 }
 
 function bindAppearanceInput(input: HTMLInputElement, change: () => void): void {
+  appearanceEdit.bind(input);
   bindHistoryInput(input, captureAppearance, restoreAppearance, change);
 }
 
 async function navigateHistory(direction: "undo" | "redo"): Promise<void> {
   try {
     inputHistory.finish();
+    appearanceEdit.finish();
     await lastCommand;
     await commandManager[direction]();
     updateHistoryButtons();
@@ -772,6 +778,7 @@ async function loadModel(name: string, readData: () => Promise<ArrayBuffer>): Pr
   try {
     await session.load(await readData());
     inputHistory.cancel();
+    appearanceEdit.finish();
     commandManager.clear();
     updateHistoryButtons();
     const meshes = session.tessellation;

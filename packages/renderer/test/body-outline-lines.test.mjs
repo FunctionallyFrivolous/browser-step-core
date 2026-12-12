@@ -84,6 +84,29 @@ test("outlines follow camera, body transforms, visibility and outline selection"
   outlines.dispose();
 });
 
+test("appearance edits show current selected contour styles and restore highlights", () => {
+  const { group, camera, outlines } = fixture();
+  group.userData.selectedOutlines = new Set([1]);
+  group.userData.selectedSilhouettes = new Set([1]);
+  const draw = () => {
+    outlines.update(camera, 100, 100);
+    outlines.attach();
+    const line = outline(group);
+    const result = line && [line.material.color.getHex(), line.material.linewidth, line.material.dashed];
+    outlines.detach();
+    return result;
+  };
+  assert.deepEqual(draw(), [0xff0000, 3, false]);
+  group.userData.appearanceEditing = true;
+  assert.deepEqual(draw(), [0x123456, 2, true]);
+  group.userData.bodyOutlines.set(1, { color: 0xabcdef, thickness: 4, dashSize: 1 });
+  assert.deepEqual(draw(), [0xabcdef, 4, true]);
+  group.userData.appearanceEditing = false;
+  assert.deepEqual(draw(), [0xff0000, 3, false]);
+  assert.deepEqual([...group.userData.selectedOutlines], [1]);
+  outlines.dispose();
+});
+
 test("perspective zoom preserves dash lengths and inactive bodies are not tessellated", () => {
   const { group, outlines } = fixture();
   const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);

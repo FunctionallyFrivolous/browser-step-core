@@ -12,6 +12,76 @@ type Controls = {
   edgeDashValue: HTMLOutputElement;
 };
 
+export class AppearanceEdit {
+  private active?: EventTarget;
+  private pointerId?: number;
+  private keepActiveOnFocusChange = false;
+  private colorChanged = false;
+  private readonly setEditing: (editing: boolean, target?: EventTarget) => void;
+
+  constructor(
+    document: EventTarget,
+    setEditing: (editing: boolean, target?: EventTarget) => void,
+  ) {
+    this.setEditing = setEditing;
+    document.addEventListener("pointerdown", (event) => {
+      if (event.target !== this.active) this.finish();
+    }, true);
+    const handleFocusChange = (event: Event) => {
+      if (this.keepActiveOnFocusChange && this.colorChanged) {
+        this.finish();
+      } else if (event.target !== this.active && !this.keepActiveOnFocusChange) {
+        this.finish();
+      }
+    };
+    document.addEventListener("focusin", handleFocusChange);
+    document.addEventListener("focusout", handleFocusChange);
+    const release = (event: Event) => {
+      if (this.pointerId !== undefined && (event as PointerEvent).pointerId === this.pointerId) this.finish();
+    };
+    document.addEventListener("pointerup", release, true);
+    document.addEventListener("pointercancel", release, true);
+  }
+
+  bind(input: HTMLInputElement): void {
+    const start = () => {
+      if (this.active === input) return;
+      this.finish();
+      this.active = input;
+      this.keepActiveOnFocusChange = input.type === "color";
+      this.colorChanged = false;
+      this.setEditing(true);
+    };
+    if (input.type === "range" || input.type === "color") {
+      input.addEventListener("pointerdown", (event) => {
+        start();
+        if (input.type === "range") this.pointerId = event.pointerId;
+      });
+    }
+    input.addEventListener("input", () => {
+      start();
+      if (input.type === "color") this.colorChanged = true;
+    });
+    input.addEventListener("change", () => {
+      if (input.type === "color") {
+        if (this.active === input) this.colorChanged = true;
+      } else if (this.active === input && this.pointerId === undefined) {
+        this.finish();
+      }
+    });
+  }
+
+  finish(): void {
+    if (!this.active) return;
+    const active = this.active;
+    this.active = undefined;
+    this.pointerId = undefined;
+    this.keepActiveOnFocusChange = false;
+    this.colorChanged = false;
+    this.setEditing(false, active);
+  }
+}
+
 function colorValue(color: number): string {
   return `#${color.toString(16).padStart(6, "0")}`;
 }
