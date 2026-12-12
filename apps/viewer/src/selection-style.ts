@@ -12,6 +12,56 @@ type Controls = {
   edgeDashValue: HTMLOutputElement;
 };
 
+export class AppearanceEdit {
+  private active?: EventTarget;
+  private pointerId?: number;
+  private readonly setEditing: (editing: boolean) => void;
+
+  constructor(
+    document: EventTarget,
+    setEditing: (editing: boolean) => void,
+  ) {
+    this.setEditing = setEditing;
+    document.addEventListener("pointerdown", (event) => {
+      if (event.target !== this.active) this.finish();
+    }, true);
+    document.addEventListener("focusin", (event) => {
+      if (event.target !== this.active) this.finish();
+    });
+    const release = (event: Event) => {
+      if (this.pointerId !== undefined && (event as PointerEvent).pointerId === this.pointerId) this.finish();
+    };
+    document.addEventListener("pointerup", release, true);
+    document.addEventListener("pointercancel", release, true);
+  }
+
+  bind(input: HTMLInputElement): void {
+    const start = () => {
+      if (this.active === input) return;
+      this.finish();
+      this.active = input;
+      this.setEditing(true);
+    };
+    if (input.type === "range") {
+      input.addEventListener("pointerdown", (event) => {
+        start();
+        this.pointerId = event.pointerId;
+      });
+    }
+    input.addEventListener("input", start);
+    input.addEventListener("change", () => {
+      if (this.active === input && this.pointerId === undefined) this.finish();
+    });
+  }
+
+  finish(): void {
+    if (!this.active) return;
+    this.active = undefined;
+    this.pointerId = undefined;
+    this.setEditing(false);
+  }
+}
+
 function colorValue(color: number): string {
   return `#${color.toString(16).padStart(6, "0")}`;
 }

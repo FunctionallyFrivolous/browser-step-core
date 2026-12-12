@@ -22,6 +22,7 @@ import {
   raycastEdge,
   renderSceneWithDepthPrepass,
   renderSceneWithOutlines,
+  renderWithSelectionColors,
   setGeometryGroupEdgeColor,
   setGeometryGroupEdgeDashSize,
   setGeometryGroupEdgeThickness,
@@ -1479,6 +1480,46 @@ test("restores render state if the final highlight pass fails", () => {
   assert.throws(() => renderSceneWithOutlines(renderer, scene, camera, group, () => {}), /highlight failure/);
   assert.equal(scene.background, background);
   assert.equal(camera.layers.mask, originalLayers);
+  disposeGroup(group);
+});
+
+test("appearance edits render current face and edge styles without changing selection", () => {
+  const group = createGeometryGroup([{
+    faceIndex: 4, bodyIndex: 0,
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+    indices: new Uint32Array([0, 1, 2]),
+    edges: [{ edgeIndex: 9, positions: new Float32Array([0, 0, 0, 1, 0, 0]) }],
+  }]);
+  setGeometryGroupFaceColor(group, 0x123456, new Set([4]));
+  setGeometryGroupSelection(group, new Set([4]), "face");
+  setGeometryGroupEdgeSelection(group, [9]);
+  const face = group.children.find((child) => child.userData.faceIndex === 4 && !child.userData.isEdgeLine);
+  const scene = new THREE.Scene();
+  scene.add(group);
+  const camera = new THREE.PerspectiveCamera();
+  const passes = [];
+  const renderer = { clear() {}, render() { passes.push(face.material.color.getHex()); } };
+
+  group.userData.appearanceEditing = true;
+  setGeometryGroupOpacity(group, 0.4, new Set([4]));
+  setGeometryGroupEdgeColor(group, 0xabcdef, [], [9]);
+  setGeometryGroupEdgeThickness(group, 3, [9]);
+  setGeometryGroupEdgeDashSize(group, 2, [], [9]);
+  renderWithSelectionColors(group, () => renderSceneWithOutlines(renderer, scene, camera, group, () => {}));
+  assert.deepEqual(passes, [0x123456, 0x123456]);
+  assert.deepEqual(getGeometryGroupEdgeStyle(group, 9), { color: 0xabcdef, thickness: 3, dashSize: 2 });
+  assert.equal(face.material.opacity, 0.4);
+  assert.deepEqual([...group.userData.selectedEdgeIndices], [9]);
+
+  setGeometryGroupFaceColor(group, 0x654321, new Set([4]));
+  renderWithSelectionColors(group, () => assert.equal(face.material.color.getHex(), 0x654321));
+  group.userData.appearanceEditing = false;
+  passes.length = 0;
+  renderWithSelectionColors(group, () => renderSceneWithOutlines(renderer, scene, camera, group, () => {}));
+  assert.deepEqual(passes, [0xffc7c7, 0xffc7c7, 0xffc7c7]);
+  assert.equal(face.material.color.getHex(), 0x654321);
+  assert.throws(() => renderWithSelectionColors(group, () => { throw new Error("render failed"); }), /render failed/);
+  assert.equal(face.material.color.getHex(), 0x654321);
   disposeGroup(group);
 });
 

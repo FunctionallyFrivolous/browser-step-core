@@ -328,9 +328,9 @@ export class BodySilhouettePass {
   render(renderer: THREE.WebGLRenderer, camera: THREE.Camera, pixelRatio: number, lineScale = 1, outputScale = 1, renderBodyOutlines = true): void {
     const group = this.group;
     if (!group?.visible) return;
-    const selectedBodies = group.userData.selectedBodies as Set<number> | undefined;
+    const selectedBodies = group.userData.appearanceEditing ? undefined : group.userData.selectedBodies as Set<number> | undefined;
     const outlines = group.userData.bodyOutlines as Map<number, BodyOutlineStyle> | undefined;
-    const selectedOutlines = group.userData.selectedOutlines as Set<number> | undefined;
+    const selectedOutlines = group.userData.appearanceEditing ? undefined : group.userData.selectedOutlines as Set<number> | undefined;
     const hiddenBodies = group.userData.hiddenBodies as Set<number> | undefined;
     const outlinedBodies = [...(renderBodyOutlines ? outlines ?? [] : [])].filter(
       ([bodyIndex, style]) => (style.thickness > 0 || selectedOutlines?.has(bodyIndex)) && !hiddenBodies?.has(bodyIndex),

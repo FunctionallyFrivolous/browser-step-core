@@ -41,8 +41,8 @@ export class BodyOutlineLines {
     camera.updateWorldMatrix(true, false);
     const styles = group.userData.bodyOutlines as Map<number, BodyOutlineStyle>;
     const silhouetteStyles = (group.userData.bodySilhouettes as Map<number, BodyOutlineStyle> | undefined) ?? styles;
-    const selected = group.userData.selectedOutlines as Set<number> | undefined;
-    const selectedSilhouettes = group.userData.selectedSilhouettes as Set<number> | undefined;
+    const selected = group.userData.appearanceEditing ? undefined : group.userData.selectedOutlines as Set<number> | undefined;
+    const selectedSilhouettes = group.userData.appearanceEditing ? undefined : group.userData.selectedSilhouettes as Set<number> | undefined;
     const hidden = group.userData.hiddenBodies as Set<number> | undefined;
     const active = new Set([...styles].filter(([index, style]) =>
       !hidden?.has(index) && (style.thickness > 0 || (silhouetteStyles.get(index)?.thickness ?? 0) > 0 ||
