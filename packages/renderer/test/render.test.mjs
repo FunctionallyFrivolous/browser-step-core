@@ -910,6 +910,52 @@ test("appearance snapshots restore mixed face, edge, outline, and shading styles
   disposeGroup(group);
 });
 
+test("restores face appearance without restoring stale selection highlights", () => {
+  for (const scope of ["face", "object"]) {
+    const group = createGeometryGroup([0, 1, 2].map((faceIndex) => ({
+      faceIndex, bodyIndex: faceIndex < 2 ? 0 : 1,
+      positions: new Float32Array([0, 0, faceIndex, 1, 0, faceIndex, 0, 1, faceIndex]),
+      indices: new Uint32Array([0, 1, 2]),
+    })));
+    setGeometryGroupStyle(group, { faceColor: 0x123456, opacity: 1, visible: true });
+    setGeometryGroupFaceColor(group, 0xabcdef, new Set([1]));
+    const faces = group.children.filter((object) => object instanceof THREE.Mesh && !object.userData.isEdgeLine);
+    const selected = scope === "object" ? [0, 1] : [0];
+    setGeometryGroupSelection(group, new Set(selected), scope);
+    const before = captureGeometryAppearance(group);
+    setGeometryGroupFaceColor(group, 0x789abc, new Set(selected));
+    const after = captureGeometryAppearance(group);
+    restoreGeometryAppearance(group, before);
+    assert.ok(selected.every((index) => faces[index].material.color.getHex() === 0xffc7c7));
+    restoreGeometryAppearance(group, after);
+    assert.ok(selected.every((index) => faces[index].material.color.getHex() === 0x789abc));
+    setGeometryGroupSelection(group, new Set(), scope);
+    restoreGeometryAppearance(group, before);
+    assert.deepEqual(faces.map((face) => face.material.color.getHex()), [0x123456, 0xabcdef, 0x123456]);
+    setGeometryGroupSelection(group, new Set(selected), scope);
+    setGeometryGroupSelection(group, new Set(), scope);
+    assert.deepEqual(faces.map((face) => face.material.color.getHex()), [0x123456, 0xabcdef, 0x123456]);
+    restoreGeometryAppearance(group, after);
+    assert.deepEqual(faces.map((face) => face.material.color.getHex()), [
+      0x789abc, scope === "object" ? 0x789abc : 0xabcdef, 0x123456,
+    ]);
+    setGeometryGroupSelection(group, new Set([2]), scope);
+    restoreGeometryAppearance(group, before);
+    assert.equal(faces[2].material.color.getHex(), 0xffc7c7);
+    setGeometryGroupSelection(group, new Set(), scope);
+    assert.deepEqual(faces.map((face) => face.material.color.getHex()), [0x123456, 0xabcdef, 0x123456]);
+    setGeometryGroupHiddenBodies(group, new Set([0]));
+    restoreGeometryAppearance(group, after);
+    setGeometryGroupHiddenBodies(group, new Set());
+    setGeometryGroupSelection(group, new Set(selected), scope);
+    setGeometryGroupSelection(group, new Set(), scope);
+    assert.deepEqual(faces.map((face) => face.material.color.getHex()), [
+      0x789abc, scope === "object" ? 0x789abc : 0xabcdef, 0x123456,
+    ]);
+    disposeGroup(group);
+  }
+});
+
 test("reads face boundary styles without topological edge geometry", () => {
   const group = createGeometryGroup([{
     faceIndex: 4,

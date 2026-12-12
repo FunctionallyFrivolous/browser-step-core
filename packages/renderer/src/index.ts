@@ -668,6 +668,8 @@ export interface GeometryAppearance {
   faces: {
     id: string;
     color: number;
+    baseColor: number;
+    selected: boolean;
     opacity: number;
     shading: number;
     faceColor: number | undefined;
@@ -688,6 +690,12 @@ export function captureGeometryAppearance(group: THREE.Group): GeometryAppearanc
       (object.material instanceof THREE.MeshBasicMaterial || object.material instanceof THREE.MeshStandardMaterial)) {
       faces.push({
         id: object.uuid, color: object.material.color.getHex(), opacity: object.material.opacity,
+        baseColor: object.userData.isBodyHidden
+          ? object.userData.hiddenFaceColor ?? object.userData.faceColor ?? group.userData.faceColor ?? FACE_COLOR
+          : object.userData.isSelected && !object.userData.isSelectionColorApplied
+            ? object.userData.faceColor ?? object.userData.selectionBaseFaceColor ?? group.userData.faceColor ?? FACE_COLOR
+            : object.material.color.getHex(),
+        selected: object.userData.isSelected === true,
         shading: object.material.userData.shadingIntensity ?? 0,
         faceColor: object.userData.faceColor, faceOpacity: object.userData.faceOpacity,
         selectionColorApplied: object.userData.isSelectionColorApplied,
@@ -717,11 +725,17 @@ export function restoreGeometryAppearance(group: THREE.Group, state: GeometryApp
   group.traverse((object) => {
     const face = faces.get(object.uuid);
     if (face && object instanceof THREE.Mesh && !Array.isArray(object.material)) {
+      const selected = object.userData.isSelected === true;
+      const color = selected === face.selected
+        ? face.color
+        : selected ? SELECTED_FACE_COLOR : face.baseColor;
       object.material.dispose();
-      object.material = createFaceMaterial(face.shading, face.color, face.opacity);
+      object.material = createFaceMaterial(face.shading, color, face.opacity);
       object.userData.faceColor = face.faceColor;
       object.userData.faceOpacity = face.faceOpacity;
-      object.userData.isSelectionColorApplied = face.selectionColorApplied;
+      object.userData.isSelectionColorApplied = selected === face.selected ? face.selectionColorApplied : false;
+      if (selected) object.userData.selectionBaseFaceColor = face.baseColor;
+      if (object.userData.isBodyHidden) object.userData.hiddenFaceColor = face.baseColor;
     }
     const edge = edges.get(object.uuid);
     if (edge && object instanceof LineSegments2) {
