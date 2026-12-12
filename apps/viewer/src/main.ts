@@ -410,7 +410,10 @@ function executeCommand(command: Command): void {
 }
 
 const inputHistory = new InputHistory(executeCommand);
-const appearanceEdit = new AppearanceEdit(document, (editing) => renderer.setAppearanceEditing(editing));
+const appearanceEdit = new AppearanceEdit(document, (editing, target) => {
+  renderer.setAppearanceEditing(editing);
+  if (!editing && target) inputHistory.finish(target);
+});
 document.addEventListener("pointerdown", (event) => inputHistory.finishOther(event.target), true);
 document.addEventListener("focusin", (event) => inputHistory.finishOther(event.target));
 
@@ -454,7 +457,7 @@ function bindHistoryInput<T>(
     change();
     syncControlValues();
   }));
-  input.addEventListener("change", () => inputHistory.finish(input));
+  if (input.type !== "color") input.addEventListener("change", () => inputHistory.finish(input));
 }
 
 function bindAppearanceInput(input: HTMLInputElement, change: () => void): void {

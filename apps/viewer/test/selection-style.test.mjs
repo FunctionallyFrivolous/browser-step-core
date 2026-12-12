@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AppearanceEdit, updateEdgeStyleControls, updateFaceStyleControls } from "../src/selection-style.ts";
 
-test("keeps color picker previews active across focus changes until closed", () => {
+test("keeps color picker previews active across repeated changes until closed", () => {
   const document = new EventTarget();
   const color = Object.assign(new EventTarget(), { type: "color" });
   const slider = Object.assign(new EventTarget(), { type: "range" });
@@ -14,12 +14,18 @@ test("keeps color picker previews active across focus changes until closed", () 
 
   color.dispatchEvent(pointer("pointerdown", 1));
   assert.deepEqual(changes, [true]);
-  document.dispatchEvent(new Event("focusin"));
+  document.dispatchEvent(new Event("focusout"));
   assert.deepEqual(changes, [true]);
   color.dispatchEvent(new Event("input"));
   color.dispatchEvent(new Event("input"));
   assert.deepEqual(changes, [true]);
   color.dispatchEvent(new Event("change"));
+  assert.deepEqual(changes, [true]);
+  color.dispatchEvent(new Event("input"));
+  color.dispatchEvent(new Event("change"));
+  color.dispatchEvent(new Event("input"));
+  assert.deepEqual(changes, [true]);
+  document.dispatchEvent(new Event("focusout"));
   assert.deepEqual(changes, [true, false]);
 
   slider.dispatchEvent(pointer("pointerdown", 7));
@@ -35,9 +41,10 @@ test("keeps color picker previews active across focus changes until closed", () 
   slider.dispatchEvent(pointer("pointerdown", 9));
   document.dispatchEvent(pointer("pointercancel", 9));
   color.dispatchEvent(new Event("input"));
-  document.dispatchEvent(new Event("focusin"));
   assert.deepEqual(changes, [true, false, true, false, true, false, true, false, true]);
   color.dispatchEvent(new Event("change"));
+  color.dispatchEvent(new Event("input"));
+  document.dispatchEvent(new Event("focusin"));
   assert.deepEqual(changes, [true, false, true, false, true, false, true, false, true, false]);
 });
 
