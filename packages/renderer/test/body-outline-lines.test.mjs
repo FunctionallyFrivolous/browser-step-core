@@ -293,3 +293,91 @@ test("overlapping outline and silhouette segments remain separate even with iden
       candidate.every((value, i) => value === segment[(i + 3) % 6])));
   outlines.dispose();
 });
+
+test("internal silhouette toggle filters both contour groups and preserves their styles", () => {
+  const group = new THREE.Group();
+  group.userData.bodyOutlines = new Map([[1, { color: 0x123456, thickness: 3, dashSize: 1 }]]);
+  group.userData.bodySilhouettes = new Map([[1, { color: 0xabcdef, thickness: 2, dashSize: 0.5 }]]);
+  const mesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial());
+  mesh.geometry.setAttribute("position", new THREE.Float32BufferAttribute([
+    0, 0, 0, 0, 1, 0, 1, 0, 1,
+    0, 1, 0, 0, 0, 0, 1, 0, -1,
+  ], 3));
+  mesh.userData.bodyIndex = 1;
+  group.add(mesh);
+  const camera = new THREE.OrthographicCamera(-4, 4, 4, -4, 0.1, 100);
+  camera.position.z = 10;
+  const outlines = new BodyOutlineLines();
+  outlines.setGroup(group);
+  const draw = () => {
+    outlines.update(camera, 100, 100);
+    outlines.attach();
+    return group.children.filter((child) => child.userData.isBodyOutline);
+  };
+  assert.equal(draw().length, 2);
+  outlines.detach();
+  outlines.setIncludeInnerSilhouettes(false);
+  const lines = draw();
+  assert.equal(lines.length, 3);
+  const filtered = lines.filter((line) => line.material.uniforms.bodyMask);
+  assert.equal(filtered.length, 2);
+  assert.deepEqual(filtered.map((line) => [
+    line.userData.isBodySilhouette, line.material.color.getHex(),
+    line.material.linewidth, line.material.dashSize,
+  ]), [[false, 0x123456, 3, 1], [true, 0xabcdef, 2, 0.5]]);
+  assert.ok(filtered.every((line) => line.material.fragmentShader.includes("texture2D(bodyMask")));
+  assert.equal(lines.find((line) => !line.material.uniforms.bodyMask).geometry.instanceCount, 4);
+  outlines.detach();
+  group.userData.selectedOutlines = new Set([1]);
+  const selected = draw().find((line) => line.userData.isSelectionHighlight && line.material.uniforms.bodyMask);
+  assert.equal(selected.material.color.getHex(), 0xff0000);
+  outlines.detach();
+  outlines.setIncludeInnerSilhouettes(true);
+  assert.equal(draw().length, 2);
+  assert.equal(outlines.masks.size, 0);
+  outlines.dispose();
+});
+
+test("body masks are cached, bounded for export and restore renderer state", () => {
+  const { group, camera, outlines } = fixture();
+  const mesh = group.children[0];
+  mesh.geometry.dispose();
+  mesh.geometry = new THREE.BufferGeometry();
+  mesh.geometry.setAttribute("position", new THREE.Float32BufferAttribute([
+    0, 0, 0, 0, 1, 0, 1, 0, 1,
+    0, 1, 0, 0, 0, 0, 1, 0, -1,
+  ], 3));
+  outlines.setIncludeInnerSilhouettes(false);
+  outlines.update(camera, 800, 600);
+  let target = null;
+  let color = new THREE.Color(0x123456);
+  let alpha = 0.7;
+  let renders = 0;
+  const renderer = {
+    getDrawingBufferSize: (size) => size.set(4096, 3072),
+    getRenderTarget: () => target,
+    setRenderTarget: (value) => { target = value; },
+    getClearColor: (value) => value.copy(color),
+    getClearAlpha: () => alpha,
+    setClearColor: (value, a) => { color = new THREE.Color(value); alpha = a; },
+    clear: () => {},
+    render: (scene) => {
+      renders++;
+      assert.equal(scene.children.length, 1);
+      assert.equal(scene.children[0].geometry, mesh.geometry);
+    },
+  };
+  outlines.renderMasks(renderer, camera, 600);
+  assert.equal(renders, 1);
+  assert.equal(target, null);
+  assert.equal(color.getHex(), 0x123456);
+  assert.equal(alpha, 0.7);
+  assert.deepEqual([outlines.masks.get(1).width, outlines.masks.get(1).height], [1024, 768]);
+  outlines.renderMasks(renderer, camera, 600);
+  assert.equal(renders, 1);
+  camera.position.x = 1;
+  outlines.update(camera, 800, 600);
+  outlines.renderMasks(renderer, camera, 600);
+  assert.equal(renders, 2);
+  outlines.dispose();
+});

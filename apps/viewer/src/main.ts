@@ -202,6 +202,12 @@ for (const [value, label] of [
 }
 edgeGroupSelect.disabled = true;
 
+const innerSilhouettesControl = document.createElement("label");
+const innerSilhouettesToggle = document.createElement("input");
+innerSilhouettesToggle.type = "checkbox";
+innerSilhouettesToggle.checked = true;
+innerSilhouettesControl.append(innerSilhouettesToggle, "Include internal silhouette edges");
+
 const status = document.createElement("p");
 status.className = "status";
 status.setAttribute("aria-live", "polite");
@@ -266,12 +272,16 @@ controls.append(
   saveViewButton,
   revertViewButton,
   edgeGroupSelect,
+  innerSilhouettesControl,
 );
 
 app.append(viewer, controls);
 
 const session = new ModelSession();
 const commandManager = new CommandManager();
+innerSilhouettesToggle.addEventListener("change", () => {
+  renderer.setIncludeInnerSilhouettes(innerSilhouettesToggle.checked);
+});
 const selection = new SelectionModel();
 const style = new StyleStateModel();
 const view = new ViewStateModel();

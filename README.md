@@ -35,6 +35,8 @@ bodies; hidden bodies retain their colors.
 and switches to edge selection, so their appearance can be edited together.
 The **Background color** control changes the model viewport background without
 changing the model.
+Uncheck **Include internal silhouette edges** to hide curved-face silhouette
+lines inside a body's projected boundary while retaining its outer boundary.
 Use **Undo** and **Redo** (or Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z) for appearance,
 background, body visibility, and projection changes. Color picker and slider
 adjustments are recorded once when completed. Loading another model clears the history.
