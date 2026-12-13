@@ -33,22 +33,25 @@ export class BodyOutlineLines {
   private lines: LineSegments2[] = [];
   private meshKey = "";
   private viewKey = "";
-  private maskKey = "";
-  private includeInnerSilhouettes = true;
-  private readonly masks = new Map<number, THREE.WebGLRenderTarget>();
-  private readonly maskMaterial = new THREE.MeshBasicMaterial({
-    color: 0xffffff, side: THREE.DoubleSide, depthTest: false, depthWrite: false,
+  private occluderKey = "";
+  private includeOccludedOutlines = true;
+  private readonly occluderTarget = new THREE.WebGLRenderTarget(1, 1, {
+    minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
+  });
+  private readonly occluderMaterial = new THREE.MeshBasicMaterial({
+    color: 0xffffff, side: THREE.DoubleSide, colorWrite: false,
   });
   private edgeDepthBias: EdgeDepthBiasUniform = { value: DEFAULT_OUTLINE_DEPTH_BIAS };
 
-  setIncludeInnerSilhouettes(include: boolean): void {
-    if (this.includeInnerSilhouettes === include) return;
-    this.includeInnerSilhouettes = include;
+  constructor() {
+    this.occluderTarget.depthTexture = new THREE.DepthTexture(1, 1);
+  }
+
+  setIncludeOccludedOutlines(include: boolean): void {
+    if (this.includeOccludedOutlines === include) return;
+    this.includeOccludedOutlines = include;
     this.viewKey = "";
-    if (include) {
-      for (const mask of this.masks.values()) mask.dispose();
-      this.masks.clear();
-    }
+    this.occluderKey = "";
   }
 
   setEdgeDepthBias(edgeDepthBias: EdgeDepthBiasUniform): void {
@@ -76,11 +79,10 @@ export class BodyOutlineLines {
     ).map(([index]) => index));
     if (!active.size) {
       this.clearLines();
-      for (const mask of this.masks.values()) mask.dispose();
-      this.masks.clear();
       this.bodies.clear();
       this.meshKey = "";
       this.viewKey = "";
+      this.occluderKey = "";
       return;
     }
     const faces: THREE.Mesh[] = [];
@@ -106,20 +108,17 @@ export class BodyOutlineLines {
     if (viewKey === this.viewKey) return;
     this.clearLines();
     this.viewKey = viewKey;
-    this.maskKey = "";
+    this.occluderKey = "";
     const perspective = camera instanceof THREE.PerspectiveCamera;
     const eye = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld).applyMatrix4(inverse);
     const direction = new THREE.Vector3(0, 0, 1)
       .transformDirection(camera.matrixWorld).transformDirection(inverse);
-    const maskedBodies = new Set<number>();
-
     for (const [bodyIndex, body] of this.bodies) {
       const outlineStyle = styles.get(bodyIndex);
       const silhouetteStyle = silhouetteStyles.get(bodyIndex) ?? outlineStyle;
       if (!outlineStyle || !silhouetteStyle || hidden?.has(bodyIndex)) continue;
       const outlineEdges: Edge[] = [];
       const silhouetteEdges: Edge[] = [];
-      const boundaryEdges: Edge[] = [];
       for (const edge of body.edges) {
         let front = false;
         let back = false;
@@ -134,17 +133,15 @@ export class BodyOutlineLines {
         if (edge.triangles.length !== 1 && !(front && back)) continue;
         const silhouette = [...faceSides.values()].some((sides) => sides === 3);
         if (silhouette) silhouetteEdges.push(edge);
-        if (silhouette && !this.includeInnerSilhouettes) boundaryEdges.push(edge);
-        else outlineEdges.push(edge);
+        outlineEdges.push(edge);
       }
       const outlineSelected = selected?.has(bodyIndex) ?? false;
       const silhouetteSelected = selectedSilhouettes?.has(bodyIndex) ?? false;
       const batches = [
-        { edges: outlineEdges, style: outlineStyle, isSelected: outlineSelected, isSilhouette: false, filter: false },
-        { edges: boundaryEdges, style: outlineStyle, isSelected: outlineSelected, isSilhouette: false, filter: true },
-        { edges: silhouetteEdges, style: silhouetteStyle, isSelected: silhouetteSelected, isSilhouette: true, filter: !this.includeInnerSilhouettes },
+        { edges: outlineEdges, style: outlineStyle, isSelected: outlineSelected, isSilhouette: false },
+        { edges: silhouetteEdges, style: silhouetteStyle, isSelected: silhouetteSelected, isSilhouette: true },
       ];
-      for (const { edges, style, isSelected, isSilhouette, filter } of batches) {
+      for (const { edges, style, isSelected, isSilhouette } of batches) {
         if (!isSelected && style.thickness <= 0) continue;
         const { positions, distances } = this.chainEdges(body.vertices, edges);
         if (!positions.length) continue;
@@ -165,35 +162,46 @@ export class BodyOutlineLines {
         const material = isSelected
           ? new LineMaterial(materialOptions)
           : createDepthBiasedLineMaterial(materialOptions, this.edgeDepthBias);
-        if (filter) {
-          maskedBodies.add(bodyIndex);
-          let mask = this.masks.get(bodyIndex);
-          if (!mask) {
-            mask = new THREE.WebGLRenderTarget(1, 1, {
-              minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
-              depthBuffer: false,
-            });
-            this.masks.set(bodyIndex, mask);
-          }
-          material.uniforms.bodyMask = { value: mask.texture };
-          material.uniforms.maskSize = { value: new THREE.Vector2(1, 1) };
-          material.uniforms.maskViewport = { value: new THREE.Vector2(1, 1) };
-          material.uniforms.maskPixelRatio = { value: 1 };
+        if (!this.includeOccludedOutlines) {
+          material.uniforms.occluderDepth = { value: this.occluderTarget.depthTexture };
+          material.uniforms.occluderSize = { value: new THREE.Vector2(1, 1) };
+          material.uniforms.occluderViewport = { value: new THREE.Vector2(1, 1) };
           material.vertexShader = material.vertexShader
-            .replace("uniform float linewidth;", "uniform float linewidth;\n varying vec2 contourNormal;")
-            .replace("dir = normalize( dir );", "dir = normalize( dir );\n contourNormal = vec2(dir.y, -dir.x);");
+            .replace("uniform float linewidth;", `uniform float linewidth;
+              varying float outlineUnbiasedDepth;
+              varying float outlineUnbiasedViewDepth;`);
+          const unbiasedDepth = `
+            vec4 unbiasedClip = projectionMatrix * vec4(mvPosition.xy, mvPosition.z, 1.0);
+            outlineUnbiasedDepth = unbiasedClip.z / unbiasedClip.w * 0.5 + 0.5;
+            outlineUnbiasedViewDepth = 1.0 + max(-mvPosition.z, 0.0);
+          `;
+          if (material.vertexShader.includes("float unitsPerPixel =")) {
+            material.vertexShader = material.vertexShader.replace(
+              "float unitsPerPixel =",
+              `${unbiasedDepth}\n float unitsPerPixel =`,
+            );
+          } else {
+            material.vertexShader = material.vertexShader.replace(
+              "#include <logdepthbuf_vertex>",
+              `${unbiasedDepth}\n #include <logdepthbuf_vertex>`,
+            );
+          }
           material.fragmentShader = material.fragmentShader
             .replace("uniform float linewidth;", `uniform float linewidth;
-              uniform sampler2D bodyMask;
-              uniform vec2 maskSize;
-              uniform vec2 maskViewport;
-              uniform float maskPixelRatio;
-              varying vec2 contourNormal;`)
+              uniform sampler2D occluderDepth;
+              uniform vec2 occluderSize;
+              uniform vec2 occluderViewport;
+              varying float outlineUnbiasedDepth;
+              varying float outlineUnbiasedViewDepth;`)
             .replace("#include <clipping_planes_fragment>", `#include <clipping_planes_fragment>
-              vec2 center = gl_FragCoord.xy - contourNormal * vUv.x * linewidth * maskPixelRatio * 0.5;
-              vec2 offset = contourNormal * 2.0;
-              if (texture2D(bodyMask, center / maskViewport + offset / maskSize).r > 0.5 &&
-                  texture2D(bodyMask, center / maskViewport - offset / maskSize).r > 0.5) discard;`);
+              float outlineDepth = outlineUnbiasedDepth;
+              #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
+                if (vIsPerspective != 0.0) {
+                  outlineDepth = log2(outlineUnbiasedViewDepth) * logDepthBufFC * 0.5;
+                }
+              #endif
+              float faceDepth = texture2D(occluderDepth, gl_FragCoord.xy / occluderViewport).x;
+              if (faceDepth < 1.0 && outlineDepth > faceDepth + 0.000001) discard;`);
         }
         material.resolution.set(width, height);
         const line = new LineSegments2(geometry, material);
@@ -208,53 +216,50 @@ export class BodyOutlineLines {
         this.lines.push(line);
       }
     }
-    for (const [bodyIndex, mask] of this.masks) {
-      if (maskedBodies.has(bodyIndex)) continue;
-      mask.dispose();
-      this.masks.delete(bodyIndex);
-    }
   }
 
-  renderMasks(renderer: THREE.WebGLRenderer, camera: THREE.Camera, height: number): void {
-    if (this.includeInnerSilhouettes || !this.group) return;
+  renderOccluderDepth(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void {
+    if (this.includeOccludedOutlines || !this.group) return;
     const size = renderer.getDrawingBufferSize(new THREE.Vector2());
     const key = `${this.viewKey},${size.x},${size.y}`;
-    if (this.maskKey === key) return;
+    if (this.occluderKey === key) return;
     const scale = Math.min(
-      1, 1024 / Math.max(size.x, size.y),
-      Math.sqrt(16 * 1024 * 1024 / (size.x * size.y * this.masks.size)),
+      1, 2048 / Math.max(size.x, size.y),
+      Math.sqrt(2 * 1024 * 1024 / (size.x * size.y)),
     );
-    const maskWidth = Math.max(1, Math.round(size.x * scale));
-    const maskHeight = Math.max(1, Math.round(size.y * scale));
+    const occluderWidth = Math.max(1, Math.round(size.x * scale));
+    const occluderHeight = Math.max(1, Math.round(size.y * scale));
     const target = renderer.getRenderTarget();
     const color = renderer.getClearColor(new THREE.Color());
     const alpha = renderer.getClearAlpha();
     const scene = new THREE.Scene();
     try {
-      for (const [bodyIndex, mask] of this.masks) {
-        mask.setSize(maskWidth, maskHeight);
-        this.group.traverse((object) => {
-          if (!(object instanceof THREE.Mesh) || object.userData.isEdgeLine ||
-              object.userData.bodyIndex !== bodyIndex || !object.visible) return;
-          const mesh = new THREE.Mesh(object.geometry, this.maskMaterial);
-          mesh.matrixAutoUpdate = false;
-          mesh.matrix.copy(object.matrixWorld);
-          scene.add(mesh);
-        });
-        renderer.setRenderTarget(mask);
-        renderer.setClearColor(0x000000, 0);
-        renderer.clear(true, true, false);
-        renderer.render(scene, camera);
-        scene.clear();
+      if (this.occluderTarget.width !== occluderWidth || this.occluderTarget.height !== occluderHeight) {
+        this.occluderTarget.setSize(occluderWidth, occluderHeight);
+        this.occluderTarget.depthTexture!.image.width = occluderWidth;
+        this.occluderTarget.depthTexture!.image.height = occluderHeight;
       }
+      const hidden = this.group.userData.hiddenBodies as Set<number> | undefined;
+      this.group.traverse((object) => {
+        if (!(object instanceof THREE.Mesh) || object.userData.isEdgeLine ||
+            hidden?.has(object.userData.bodyIndex) || !object.visible) return;
+        const mesh = new THREE.Mesh(object.geometry, this.occluderMaterial);
+        mesh.matrixAutoUpdate = false;
+        mesh.matrix.copy(object.matrixWorld);
+        scene.add(mesh);
+      });
+      renderer.setRenderTarget(this.occluderTarget);
+      renderer.setClearColor(0x000000, 0);
+      renderer.clear(true, true, false);
+      renderer.render(scene, camera);
+      scene.clear();
       for (const line of this.lines) {
         const material = line.material as LineMaterial;
-        if (!material.uniforms.bodyMask) continue;
-        material.uniforms.maskSize.value.set(maskWidth, maskHeight);
-        material.uniforms.maskViewport.value.copy(size);
-        material.uniforms.maskPixelRatio.value = size.y / height;
+        if (!material.uniforms.occluderDepth) continue;
+        material.uniforms.occluderSize.value.set(occluderWidth, occluderHeight);
+        material.uniforms.occluderViewport.value.copy(size);
       }
-      this.maskKey = key;
+      this.occluderKey = key;
     } finally {
       renderer.setRenderTarget(target);
       renderer.setClearColor(color, alpha);
@@ -275,9 +280,8 @@ export class BodyOutlineLines {
     this.bodies.clear();
     this.meshKey = "";
     this.viewKey = "";
-    this.maskKey = "";
-    for (const mask of this.masks.values()) mask.dispose();
-    this.masks.clear();
+    this.occluderKey = "";
+    this.occluderTarget.dispose();
   }
 
   private clearLines(): void {

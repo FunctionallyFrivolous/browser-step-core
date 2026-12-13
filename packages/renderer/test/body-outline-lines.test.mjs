@@ -294,7 +294,7 @@ test("overlapping outline and silhouette segments remain separate even with iden
   outlines.dispose();
 });
 
-test("internal silhouette toggle filters both contour groups and preserves their styles", () => {
+test("occluded-outline toggle preserves silhouettes and filters both contour styles", () => {
   const group = new THREE.Group();
   group.userData.bodyOutlines = new Map([[1, { color: 0x123456, thickness: 3, dashSize: 1 }]]);
   group.userData.bodySilhouettes = new Map([[1, { color: 0xabcdef, thickness: 2, dashSize: 0.5 }]]);
@@ -316,29 +316,31 @@ test("internal silhouette toggle filters both contour groups and preserves their
   };
   assert.equal(draw().length, 2);
   outlines.detach();
-  outlines.setIncludeInnerSilhouettes(false);
+  outlines.setIncludeOccludedOutlines(false);
   const lines = draw();
-  assert.equal(lines.length, 3);
-  const filtered = lines.filter((line) => line.material.uniforms.bodyMask);
-  assert.equal(filtered.length, 2);
-  assert.deepEqual(filtered.map((line) => [
+  assert.equal(lines.length, 2);
+  assert.ok(lines.every((line) => line.material.uniforms.occluderDepth));
+  assert.deepEqual(lines.map((line) => [
     line.userData.isBodySilhouette, line.material.color.getHex(),
     line.material.linewidth, line.material.dashSize,
   ]), [[false, 0x123456, 3, 1], [true, 0xabcdef, 2, 0.5]]);
-  assert.ok(filtered.every((line) => line.material.fragmentShader.includes("texture2D(bodyMask")));
-  assert.equal(lines.find((line) => !line.material.uniforms.bodyMask).geometry.instanceCount, 4);
+  assert.ok(lines.every((line) => line.material.fragmentShader.includes("texture2D(occluderDepth")));
+  assert.ok(lines.every((line) => line.material.fragmentShader.includes("vIsPerspective != 0.0")));
+  assert.ok(lines.every((line) => line.material.fragmentShader.includes("outlineUnbiasedDepth")));
+  assert.ok(lines.every((line) => line.material.vertexShader.includes("outlineUnbiasedViewDepth = 1.0 + max(-mvPosition.z, 0.0)")));
   outlines.detach();
   group.userData.selectedOutlines = new Set([1]);
-  const selected = draw().find((line) => line.userData.isSelectionHighlight && line.material.uniforms.bodyMask);
+  const selected = draw().find((line) => line.userData.isSelectionHighlight);
   assert.equal(selected.material.color.getHex(), 0xff0000);
+  assert.ok(selected.material.uniforms.occluderDepth);
   outlines.detach();
-  outlines.setIncludeInnerSilhouettes(true);
+  outlines.setIncludeOccludedOutlines(true);
   assert.equal(draw().length, 2);
-  assert.equal(outlines.masks.size, 0);
+  assert.ok(draw().every((line) => line.material.uniforms.occluderDepth === undefined));
   outlines.dispose();
 });
 
-test("body masks are cached, bounded for export and restore renderer state", () => {
+test("occluder depth renders all visible faces once, caches, and restores renderer state", () => {
   const { group, camera, outlines } = fixture();
   const mesh = group.children[0];
   mesh.geometry.dispose();
@@ -347,7 +349,7 @@ test("body masks are cached, bounded for export and restore renderer state", () 
     0, 0, 0, 0, 1, 0, 1, 0, 1,
     0, 1, 0, 0, 0, 0, 1, 0, -1,
   ], 3));
-  outlines.setIncludeInnerSilhouettes(false);
+  outlines.setIncludeOccludedOutlines(false);
   outlines.update(camera, 800, 600);
   let target = null;
   let color = new THREE.Color(0x123456);
@@ -363,22 +365,28 @@ test("body masks are cached, bounded for export and restore renderer state", () 
     clear: () => {},
     render: (scene) => {
       renders++;
-      assert.equal(scene.children.length, 1);
-      assert.equal(scene.children[0].geometry, mesh.geometry);
+      assert.equal(scene.children.length, 2);
+      assert.ok(scene.children.every((face) => face.material === outlines.occluderMaterial));
+      assert.ok(scene.children.some((face) => face.geometry === mesh.geometry));
     },
   };
-  outlines.renderMasks(renderer, camera, 600);
+  outlines.renderOccluderDepth(renderer, camera);
   assert.equal(renders, 1);
   assert.equal(target, null);
   assert.equal(color.getHex(), 0x123456);
   assert.equal(alpha, 0.7);
-  assert.deepEqual([outlines.masks.get(1).width, outlines.masks.get(1).height], [1024, 768]);
-  assert.equal(outlines.masks.get(1).depthBuffer, false);
-  outlines.renderMasks(renderer, camera, 600);
+  assert.ok(outlines.occluderTarget.width * outlines.occluderTarget.height <= 2 * 1024 * 1024);
+  assert.deepEqual([outlines.occluderTarget.depthTexture.image.width, outlines.occluderTarget.depthTexture.image.height],
+    [outlines.occluderTarget.width, outlines.occluderTarget.height]);
+  assert.ok(outlines.occluderTarget.depthTexture instanceof THREE.DepthTexture);
+  assert.ok(outlines.lines.every((line) =>
+    line.material.uniforms.occluderViewport.value.toArray().every((value, index) =>
+      value === [4096, 3072][index])));
+  outlines.renderOccluderDepth(renderer, camera);
   assert.equal(renders, 1);
   camera.position.x = 1;
   outlines.update(camera, 800, 600);
-  outlines.renderMasks(renderer, camera, 600);
+  outlines.renderOccluderDepth(renderer, camera);
   assert.equal(renders, 2);
   outlines.dispose();
 });

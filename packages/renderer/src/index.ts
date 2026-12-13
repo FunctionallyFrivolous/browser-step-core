@@ -1638,6 +1638,8 @@ export function createStepRenderer(
   setEdgeThickness(edgeThickness: number, edgeIndices?: readonly number[]): void;
   setEdgeDepthBias(bias: number): void;
   setOutlineDepthBias(bias: number): void;
+  setIncludeOccludedOutlines(include: boolean): void;
+  /** @deprecated Use setIncludeOccludedOutlines instead. */
   setIncludeInnerSilhouettes(include: boolean): void;
   setShowSmoothEdges(showSmoothEdges: boolean): void;
   exportPng(transparent: boolean): string;
@@ -1734,7 +1736,7 @@ export function createStepRenderer(
     renderWithSelectionColors(geometryGroup, () => {
       const size = renderer.getSize(new THREE.Vector2());
       outlineLines.update(camera, size.x, size.y);
-      outlineLines.renderMasks(renderer, camera, size.y);
+      outlineLines.renderOccluderDepth(renderer, camera);
       outlineLines.attach();
       try {
         renderSceneWithOutlines(renderer, scene, camera, geometryGroup, () => {
@@ -2059,7 +2061,8 @@ export function createStepRenderer(
     getBodyOutlineStyle,
     setSelectedOutlines,
     setBodyOutlineStyle,
-    setIncludeInnerSilhouettes: (include) => outlineLines.setIncludeInnerSilhouettes(include),
+    setIncludeOccludedOutlines: (include) => outlineLines.setIncludeOccludedOutlines(include),
+    setIncludeInnerSilhouettes: (include) => outlineLines.setIncludeOccludedOutlines(include),
     fitToView,
     setProjection,
     setOrbitMode,

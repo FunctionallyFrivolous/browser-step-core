@@ -202,11 +202,11 @@ for (const [value, label] of [
 }
 edgeGroupSelect.disabled = true;
 
-const innerSilhouettesControl = document.createElement("label");
-const innerSilhouettesToggle = document.createElement("input");
-innerSilhouettesToggle.type = "checkbox";
-innerSilhouettesToggle.checked = true;
-innerSilhouettesControl.append(innerSilhouettesToggle, "Include internal silhouette edges");
+const occludedOutlinesControl = document.createElement("label");
+const occludedOutlinesToggle = document.createElement("input");
+occludedOutlinesToggle.type = "checkbox";
+occludedOutlinesToggle.checked = true;
+occludedOutlinesControl.append(occludedOutlinesToggle, "Include outline lines behind faces");
 
 const status = document.createElement("p");
 status.className = "status";
@@ -245,7 +245,7 @@ viewport.className = "viewport";
 
 const viewer = document.createElement("section");
 viewer.className = "viewer";
-viewer.append(heading, status, selectionStatus, viewport);
+viewer.append(heading, status, selectionStatus, viewport, occludedOutlinesControl);
 
 const controls = document.createElement("section");
 controls.className = "controls";
@@ -272,15 +272,14 @@ controls.append(
   saveViewButton,
   revertViewButton,
   edgeGroupSelect,
-  innerSilhouettesControl,
 );
 
 app.append(viewer, controls);
 
 const session = new ModelSession();
 const commandManager = new CommandManager();
-innerSilhouettesToggle.addEventListener("change", () => {
-  renderer.setIncludeInnerSilhouettes(innerSilhouettesToggle.checked);
+occludedOutlinesToggle.addEventListener("change", () => {
+  renderer.setIncludeOccludedOutlines(occludedOutlinesToggle.checked);
 });
 const selection = new SelectionModel();
 const style = new StyleStateModel();
