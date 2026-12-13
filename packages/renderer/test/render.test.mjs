@@ -336,6 +336,42 @@ test("creates a Three.js mesh for each tessellated face", () => {
   disposeGroup(group);
 });
 
+test("biases regular boundary and topological edge depth using their own width", () => {
+  const bias = { value: 0.5 };
+  const mesh = {
+    faceIndex: 4,
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+    indices: new Uint32Array([0, 1, 2]),
+  };
+  for (const edges of [undefined, [
+    { edgeIndex: 9, positions: new Float32Array([0, 0, 0, 1, 0, 0]) },
+    { edgeIndex: 10, positions: new Float32Array([0, 0, 0, 0, 1, 0]) },
+  ]]) {
+    const group = createGeometryGroup([{ ...mesh, edges }], "flat", 0.5, 1, true, bias);
+    const lines = group.children.filter((child) =>
+      child.userData.isEdgeLine && !child.userData.isSelectionHighlight);
+    const highlight = getSelectionHighlights(group)[0];
+    assert.ok(lines.length > 0);
+    for (const line of lines) {
+      assert.equal(line.material.uniforms.edgeDepthBias, bias);
+      assert.match(line.material.vertexShader, /edgeDepthBias \* linewidth \* unitsPerPixel/);
+      assert.match(line.material.vertexShader, /projectionMatrix\[1\]\[1\].*resolution\.y/);
+      assert.match(line.material.vertexShader, /if \(perspective\) bias = min\(bias \* max\(-mvPosition\.z/);
+      assert.match(line.material.vertexShader, /gl_Position\.z = biasedClip\.z/);
+      assert.match(line.material.vertexShader, /vFragDepth = 1\.0 \+ max\(-mvPosition\.z - bias/);
+      assert.equal(line.material.depthTest, true);
+    }
+    assert.equal(highlight.material.uniforms.edgeDepthBias, undefined);
+    if (edges) {
+      setGeometryGroupEdgeThickness(group, 4, [9]);
+      assert.deepEqual(lines.map((line) => line.material.linewidth), [4, 1]);
+    }
+    bias.value = 1.25;
+    assert.ok(lines.every((line) => line.material.uniforms.edgeDepthBias.value === 1.25));
+    disposeGroup(group);
+  }
+});
+
 test("ignores nearby boundary lines when picking faces", () => {
   const group = createGeometryGroup([
     {
@@ -2301,6 +2337,7 @@ test("full silhouettes use foreground face opacity without changing overlap cont
   ]);
   setGeometryGroupBodyOutlineStyle(group, { thickness: 1 }, [1]);
   const pass = new BodySilhouettePass();
+  pass.setEdgeDepthBias({ value: 1.25 });
   pass.setSize(100, 100);
   pass.setGroup(group);
   const camera = new THREE.OrthographicCamera();
@@ -2308,6 +2345,7 @@ test("full silhouettes use foreground face opacity without changing overlap cont
   let target = null;
   let reads = 0;
   const occluders = [];
+  const outlineLines = [];
   const renderer = {
     getRenderTarget: () => target,
     setRenderTarget: (value) => { target = value; },
@@ -2321,6 +2359,7 @@ test("full silhouettes use foreground face opacity without changing overlap cont
     },
     render: (scene) => {
       const material = scene.children[0]?.material;
+      if (scene.children[0]?.userData?.isBodyOutline) outlineLines.push(material);
       if (material?.uniforms?.bodyDepth && material.uniforms.opacity) {
         occluders.push({ count: scene.children.length, opacity: material.uniforms.opacity.value, material });
       }
@@ -2337,10 +2376,23 @@ test("full silhouettes use foreground face opacity without changing overlap cont
   const material = occluders[0].material;
   assert.equal(material.blendSrc, THREE.ZeroFactor);
   assert.equal(material.blendDst, THREE.OneMinusSrcAlphaFactor);
-  assert.match(material.fragmentShader, /faceDepth >= depth - 1\.0 \/ 16777215\.0/);
+  assert.equal(material.uniforms.edgeDepthBias.value, 1.25);
+  assert.equal(material.uniforms.edgeWidth.value, 1.5);
+  assert.match(material.fragmentShader, /float biasedDepth\(float depth\)/);
+  assert.match(material.fragmentShader, /edgeDepthBias \* edgeWidth \* worldPerPixel/);
+  assert.match(material.fragmentShader, /faceDepth >= biasedDepth\(depth\) - 1\.0 \/ 16777215\.0/);
   assert.match(material.fragmentShader, /texture2D\(silhouette, uv\)\.a < 0\.001/);
   assert.match(material.fragmentShader, /sampleDepth < 1\.0 && distance < nearest/);
   assert.match(material.fragmentShader, /#include <logdepthbuf_fragment>/);
+  const outlineLine = outlineLines[0];
+  assert.ok(outlineLine);
+  const shader = { uniforms: {}, fragmentShader: "void main() {}" };
+  outlineLine.onBeforeCompile(shader);
+  assert.equal(shader.uniforms.edgeDepthBias.value, 1.25);
+  assert.equal(shader.uniforms.edgeWidth.value, 1.5);
+  assert.match(shader.fragmentShader, /sceneZ < biasedDepth\(outlineZ\)/);
+  pass.setEdgeDepthBias({ value: 2 });
+  assert.equal(shader.uniforms.edgeDepthBias.value, 2);
   assert.match(pass.overlayMaterial.fragmentShader, /fullInside && fullRight/);
   assert.match(pass.compositeMaterial.fragmentShader, /line\.a \* texture2D\(occlusion, vUv\)\.r/);
   let disposed = false;

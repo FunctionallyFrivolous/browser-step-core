@@ -2,6 +2,11 @@ import * as THREE from "three";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
+import {
+  createDepthBiasedLineMaterial,
+  DEFAULT_OUTLINE_DEPTH_BIAS,
+  type EdgeDepthBiasUniform,
+} from "./edge-depth-bias.ts";
 import type { BodyOutlineStyle } from "./body-silhouette.ts";
 
 interface Triangle {
@@ -28,6 +33,11 @@ export class BodyOutlineLines {
   private lines: LineSegments2[] = [];
   private meshKey = "";
   private viewKey = "";
+  private edgeDepthBias: EdgeDepthBiasUniform = { value: DEFAULT_OUTLINE_DEPTH_BIAS };
+
+  setEdgeDepthBias(edgeDepthBias: EdgeDepthBiasUniform): void {
+    this.edgeDepthBias = edgeDepthBias;
+  }
 
   setGroup(group: THREE.Group): void {
     this.dispose();
@@ -118,7 +128,7 @@ export class BodyOutlineLines {
         const buffer = new THREE.InstancedInterleavedBuffer(new Float32Array(distances), 2, 1);
         geometry.setAttribute("instanceDistanceStart", new THREE.InterleavedBufferAttribute(buffer, 1, 0));
         geometry.setAttribute("instanceDistanceEnd", new THREE.InterleavedBufferAttribute(buffer, 1, 1));
-        const material = new LineMaterial({
+        const materialOptions = {
           color: isSelected ? 0xff0000 : style.color,
           linewidth: isSelected ? Math.min(Math.max(1, style.thickness * 1.5), 3) : style.thickness,
           dashed: !isSelected && style.dashSize > 0,
@@ -127,7 +137,10 @@ export class BodyOutlineLines {
           depthTest: !isSelected,
           depthWrite: !isSelected,
           transparent: isSelected,
-        });
+        };
+        const material = isSelected
+          ? new LineMaterial(materialOptions)
+          : createDepthBiasedLineMaterial(materialOptions, this.edgeDepthBias);
         material.resolution.set(width, height);
         const line = new LineSegments2(geometry, material);
         line.userData.isEdgeLine = true;

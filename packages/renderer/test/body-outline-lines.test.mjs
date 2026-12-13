@@ -2,6 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three";
 import { BodyOutlineLines } from "../src/body-outline-lines.ts";
+import {
+  createGeometryGroup,
+  DEFAULT_EDGE_DEPTH_BIAS,
+  DEFAULT_OUTLINE_DEPTH_BIAS,
+} from "../src/index.ts";
 
 function fixture() {
   const group = new THREE.Group();
@@ -27,8 +32,64 @@ function outline(group) {
   return group.children.find((child) => child.userData.isBodyOutline);
 }
 
+test("uses the configured default depth bias for regular edges and outlines", () => {
+  const group = createGeometryGroup([{
+    faceIndex: 0,
+    bodyIndex: 1,
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+    indices: new Uint32Array([0, 1, 2]),
+    edges: [{ edgeIndex: 0, positions: new Float32Array([0, 0, 0, 1, 0, 0]) }],
+  }]);
+  group.userData.bodyOutlines.set(1, { color: 0x123456, thickness: 2, dashSize: 0 });
+  const outlines = new BodyOutlineLines();
+  outlines.setGroup(group);
+  const camera = new THREE.OrthographicCamera(-2, 2, 2, -2, 0.1, 100);
+  camera.position.z = 10;
+  outlines.update(camera, 100, 100);
+  outlines.attach();
+  const edge = group.children.find((child) => child.userData.isTopologicalEdgeLine);
+  assert.equal(DEFAULT_EDGE_DEPTH_BIAS, 0.75);
+  assert.equal(edge.material.uniforms.edgeDepthBias.value, 0.75);
+  assert.equal(DEFAULT_OUTLINE_DEPTH_BIAS, 1.5);
+  assert.equal(outline(group).material.uniforms.edgeDepthBias.value, 1.5);
+  outlines.dispose();
+});
+
+test("regular edges and body outlines use independent depth bias values", () => {
+  const edgeDepthBias = { value: 0.5 };
+  const outlineDepthBias = { value: 1.5 };
+  const group = createGeometryGroup([{
+    faceIndex: 0,
+    bodyIndex: 1,
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+    indices: new Uint32Array([0, 1, 2]),
+    edges: [{ edgeIndex: 0, positions: new Float32Array([0, 0, 0, 1, 0, 0]) }],
+  }], "flat", 0.5, 1, true, edgeDepthBias);
+  group.userData.bodyOutlines.set(1, { color: 0x123456, thickness: 2, dashSize: 0 });
+  const outlines = new BodyOutlineLines();
+  outlines.setGroup(group);
+  outlines.setEdgeDepthBias(outlineDepthBias);
+  const camera = new THREE.OrthographicCamera(-2, 2, 2, -2, 0.1, 100);
+  camera.position.z = 10;
+  outlines.update(camera, 100, 100);
+  outlines.attach();
+  const edge = group.children.find((child) => child.userData.isTopologicalEdgeLine);
+  const bodyOutline = outline(group);
+  assert.equal(edge.material.uniforms.edgeDepthBias, edgeDepthBias);
+  assert.equal(bodyOutline.material.uniforms.edgeDepthBias, outlineDepthBias);
+  edgeDepthBias.value = 0.75;
+  assert.equal(edge.material.uniforms.edgeDepthBias.value, 0.75);
+  assert.equal(bodyOutline.material.uniforms.edgeDepthBias.value, 1.5);
+  outlineDepthBias.value = 2;
+  assert.equal(bodyOutline.material.uniforms.edgeDepthBias.value, 2);
+  assert.equal(edge.material.uniforms.edgeDepthBias.value, 0.75);
+  outlines.dispose();
+});
+
 test("outlines are body-space depth-tested lines with model-space dash distances", () => {
   const { group, camera, outlines } = fixture();
+  const edgeDepthBias = { value: 1.25 };
+  outlines.setEdgeDepthBias(edgeDepthBias);
   outlines.update(camera, 800, 600);
   outlines.attach();
   const line = outline(group);
@@ -37,6 +98,8 @@ test("outlines are body-space depth-tested lines with model-space dash distances
   assert.equal(line.material.linewidth, 2);
   assert.equal(line.material.depthTest, true);
   assert.equal(line.material.depthWrite, true);
+  assert.equal(line.material.uniforms.edgeDepthBias, edgeDepthBias);
+  assert.match(line.material.vertexShader, /edgeDepthBias \* linewidth \* unitsPerPixel/);
   assert.equal(line.material.dashSize, 0.25);
   assert.equal(line.geometry.instanceCount, 4);
   assert.deepEqual(Array.from(line.geometry.attributes.instanceDistanceStart.data.array), [0, 2, 2, 4, 4, 6, 6, 8]);
@@ -141,6 +204,8 @@ test("silhouettes are contours within one face, not open or shared face boundari
   const camera = new THREE.OrthographicCamera(-4, 4, 4, -4, 0.1, 100);
   camera.position.z = 10;
   const outlines = new BodyOutlineLines();
+  const edgeDepthBias = { value: 1.25 };
+  outlines.setEdgeDepthBias(edgeDepthBias);
   outlines.setGroup(group);
   const lines = () => group.children.filter((child) => child.userData.isBodyOutline);
 
@@ -150,6 +215,8 @@ test("silhouettes are contours within one face, not open or shared face boundari
   const silhouette = lines().find((line) => line.material.color.getHex() === 0xabcdef);
   assert.equal(silhouette.geometry.instanceCount, 1);
   assert.equal(silhouette.material.linewidth, 2);
+  assert.equal(silhouette.material.uniforms.edgeDepthBias, edgeDepthBias);
+  assert.match(silhouette.material.vertexShader, /edgeDepthBias \* linewidth \* unitsPerPixel/);
   assert.equal(silhouette.material.dashSize, 0.5);
   assert.equal(silhouette.material.depthTest, true);
   assert.equal(lines().find((line) => line !== silhouette).geometry.instanceCount, 5);

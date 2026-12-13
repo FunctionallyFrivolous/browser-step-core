@@ -20,7 +20,7 @@ body {
 
 .viewer {
   display: grid;
-  grid-template-rows: auto auto auto minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto auto;
   gap: 12px;
   width: 100%;
   height: 100vh;

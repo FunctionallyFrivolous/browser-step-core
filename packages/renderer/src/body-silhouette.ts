@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
+import { DEFAULT_OUTLINE_DEPTH_BIAS } from "./edge-depth-bias.ts";
 import { traceOutlineContours } from "./outline-contours.ts";
 
 export interface BodyOutlineStyle {
@@ -22,6 +23,7 @@ function createDepthTarget(): THREE.WebGLRenderTarget {
 }
 
 export class BodySilhouettePass {
+  private readonly edgeDepthBias = { value: DEFAULT_OUTLINE_DEPTH_BIAS };
   private readonly target = createDepthTarget();
   private readonly ownerTarget = createDepthTarget();
   private readonly contourTarget = new THREE.WebGLRenderTarget(1, 1, {
@@ -266,6 +268,10 @@ export class BodySilhouettePass {
           silhouette: { value: null },
           texel: this.overlayMaterial.uniforms.texel,
           sampleScale: this.overlayMaterial.uniforms.sampleScale,
+          depthProjection: this.overlayMaterial.uniforms.depthProjection,
+          logDepthFar: this.overlayMaterial.uniforms.logDepthFar,
+          edgeDepthBias: this.edgeDepthBias,
+          edgeWidth: { value: 0 },
           opacity: { value: 1 },
         },
         vertexShader: `
@@ -281,8 +287,35 @@ export class BodySilhouettePass {
           uniform sampler2D silhouette;
           uniform vec2 texel;
           uniform float sampleScale;
+          uniform vec4 depthProjection;
+          uniform float logDepthFar;
+          uniform float edgeDepthBias;
+          uniform float edgeWidth;
           uniform float opacity;
           #include <logdepthbuf_pars_fragment>
+          float viewDepth(float depth) {
+            if (depthProjection.w > 0.5 && logDepthFar > 0.0) {
+              return exp2(depth * logDepthFar) - 1.0;
+            }
+            float ndcDepth = depth * 2.0 - 1.0;
+            return depthProjection.w > 0.5
+              ? depthProjection.y / (ndcDepth + depthProjection.x)
+              : (depthProjection.y - ndcDepth) / depthProjection.x;
+          }
+          float biasedDepth(float depth) {
+            float distance = viewDepth(depth);
+            float worldPerPixel = depthProjection.z *
+              (depthProjection.w > 0.5 ? distance : 1.0);
+            float bias = min(edgeDepthBias * edgeWidth * worldPerPixel, distance * 0.5);
+            float biasedDistance = max(distance - bias, 0.0);
+            if (depthProjection.w > 0.5 && logDepthFar > 0.0) {
+              return log2(1.0 + biasedDistance) / logDepthFar;
+            }
+            float ndcDepth = depthProjection.w > 0.5
+              ? depthProjection.y / biasedDistance - depthProjection.x
+              : depthProjection.y - depthProjection.x * biasedDistance;
+            return ndcDepth * 0.5 + 0.5;
+          }
           void main() {
             #include <logdepthbuf_fragment>
             vec2 uv = gl_FragCoord.xy * texel;
@@ -305,7 +338,7 @@ export class BodySilhouettePass {
             #else
               float faceDepth = gl_FragCoord.z;
             #endif
-            if (depth >= 1.0 || faceDepth >= depth - 1.0 / 16777215.0) discard;
+            if (depth >= 1.0 || faceDepth >= biasedDepth(depth) - 1.0 / 16777215.0) discard;
             gl_FragColor = vec4(0.0, 0.0, 0.0, opacity);
           }
         `,
@@ -323,6 +356,10 @@ export class BodySilhouettePass {
       body.push({ source: object, mask, outlineMask, owner, occluder });
       this.bodies.set(bodyIndex, body);
     });
+  }
+
+  setEdgeDepthBias(value: { value: number }): void {
+    this.edgeDepthBias.value = Math.max(Number.isFinite(value.value) ? value.value : 0, 0);
   }
 
   render(renderer: THREE.WebGLRenderer, camera: THREE.Camera, pixelRatio: number, lineScale = 1, outputScale = 1, renderBodyOutlines = true): void {
@@ -429,9 +466,18 @@ export class BodySilhouettePass {
         this.outlineKey = key;
       }
       if (outlinedBodies.length > 0 && (this.lines.size > 0 || this.silhouetteLines.size > 0)) {
-        renderer.setRenderTarget(previousTarget);
-        renderer.render(this.lineScene, this.lineCamera);
+        for (const [bodyIndex, line] of this.lines) {
+          if (!this.drawBody(renderer, camera, bodyIndex, true, previousTarget, false)) continue;
+          this.lineScene.add(line);
+          renderer.setRenderTarget(previousTarget);
+          renderer.render(this.lineScene, this.lineCamera);
+          this.lineScene.clear();
+        }
         for (const [bodyIndex, line] of this.silhouetteLines) {
+          const style = outlinedBodies.find(([index]) => index === bodyIndex)?.[1];
+          const edgeWidth = style
+            ? Math.min(style.thickness * 1.5 * pixelRatio, MAX_OUTLINE_RADIUS * lineScale)
+            : 0;
           uniforms.useDepth.value = 2;
           this.drawBody(renderer, camera, bodyIndex, true, this.contourTarget, false);
           this.silhouetteScene.add(line);
@@ -448,6 +494,7 @@ export class BodySilhouettePass {
               const occlusionUniforms = (occluder.material as THREE.ShaderMaterial).uniforms;
               occlusionUniforms.opacity.value = (source.material as THREE.Material).opacity;
               occlusionUniforms.silhouette.value = this.silhouetteTarget.texture;
+              occlusionUniforms.edgeWidth.value = edgeWidth;
               this.occlusionScene.add(occluder);
             }
           }
@@ -555,19 +602,62 @@ export class BodySilhouettePass {
       shader.uniforms.ownerMask = { value: this.ownerTarget.texture };
       shader.uniforms.outlineOwner = { value: ownerId };
       shader.uniforms.outlineSize = { value: new THREE.Vector2(this.target.width * outputScale, this.target.height * outputScale) };
+      shader.uniforms.outlineDepth = { value: this.target.depthTexture };
+      shader.uniforms.sceneDepth = { value: this.ownerTarget.depthTexture };
+      shader.uniforms.depthProjection = this.overlayMaterial.uniforms.depthProjection;
+      shader.uniforms.logDepthFar = this.overlayMaterial.uniforms.logDepthFar;
+      shader.uniforms.edgeDepthBias = this.edgeDepthBias;
+      shader.uniforms.edgeWidth = {
+        value: Math.min(style.thickness * 1.5 * pixelRatio, MAX_OUTLINE_RADIUS * lineScale),
+      };
       shader.fragmentShader = shader.fragmentShader.replace(
         "void main() {",
         `uniform sampler2D ownerMask;
          uniform vec3 outlineOwner;
          uniform vec2 outlineSize;
+         uniform sampler2D outlineDepth;
+         uniform sampler2D sceneDepth;
+         uniform vec4 depthProjection;
+         uniform float logDepthFar;
+         uniform float edgeDepthBias;
+         uniform float edgeWidth;
+         float viewDepth(float depth) {
+           if (depthProjection.w > 0.5 && logDepthFar > 0.0) {
+             return exp2(depth * logDepthFar) - 1.0;
+           }
+           float ndcDepth = depth * 2.0 - 1.0;
+           return depthProjection.w > 0.5
+             ? depthProjection.y / (ndcDepth + depthProjection.x)
+             : (depthProjection.y - ndcDepth) / depthProjection.x;
+         }
+         float biasedDepth(float depth) {
+           float distance = viewDepth(depth);
+           float worldPerPixel = depthProjection.z *
+             (depthProjection.w > 0.5 ? distance : 1.0);
+           float bias = min(edgeDepthBias * edgeWidth * worldPerPixel, distance * 0.5);
+           float biasedDistance = max(distance - bias, 0.000001);
+           if (depthProjection.w > 0.5 && logDepthFar > 0.0) {
+             return log2(1.0 + biasedDistance) / logDepthFar;
+           }
+           float ndcDepth = depthProjection.w > 0.5
+             ? depthProjection.y / biasedDistance - depthProjection.x
+             : depthProjection.y - depthProjection.x * biasedDistance;
+           return ndcDepth * 0.5 + 0.5;
+         }
          void main() {
            vec2 outlineUv = gl_FragCoord.xy / outlineSize;
            vec4 owner = texture2D(ownerMask, outlineUv);
-           if (owner.a > 0.5 && any(greaterThan(abs(owner.rgb - outlineOwner), vec3(0.001)))) discard;`,
+           if (owner.a > 0.5 && any(greaterThan(abs(owner.rgb - outlineOwner), vec3(0.001)))) {
+             float outlineZ = texture2D(outlineDepth, outlineUv).r;
+             float sceneZ = texture2D(sceneDepth, outlineUv).r;
+             if (outlineZ >= 1.0 || sceneZ < biasedDepth(outlineZ)) discard;
+           }`,
       );
     };
     const line = new LineSegments2(geometry, material);
     line.frustumCulled = false;
+    line.userData.isBodyOutline = !silhouette;
+    line.userData.isBodySilhouette = silhouette;
     (silhouette ? this.silhouetteLines : this.lines).set(bodyIndex, line);
     if (!silhouette) this.lineScene.add(line);
   }
