@@ -36,7 +36,9 @@ export class BodyOutlineLines {
   private maskKey = "";
   private includeInnerSilhouettes = true;
   private readonly masks = new Map<number, THREE.WebGLRenderTarget>();
-  private readonly maskMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+  private readonly maskMaterial = new THREE.MeshBasicMaterial({
+    color: 0xffffff, side: THREE.DoubleSide, depthTest: false, depthWrite: false,
+  });
   private edgeDepthBias: EdgeDepthBiasUniform = { value: DEFAULT_OUTLINE_DEPTH_BIAS };
 
   setIncludeInnerSilhouettes(include: boolean): void {
@@ -169,6 +171,7 @@ export class BodyOutlineLines {
           if (!mask) {
             mask = new THREE.WebGLRenderTarget(1, 1, {
               minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
+              depthBuffer: false,
             });
             this.masks.set(bodyIndex, mask);
           }
@@ -217,7 +220,10 @@ export class BodyOutlineLines {
     const size = renderer.getDrawingBufferSize(new THREE.Vector2());
     const key = `${this.viewKey},${size.x},${size.y}`;
     if (this.maskKey === key) return;
-    const scale = Math.min(1, 1024 / Math.max(size.x, size.y));
+    const scale = Math.min(
+      1, 1024 / Math.max(size.x, size.y),
+      Math.sqrt(16 * 1024 * 1024 / (size.x * size.y * this.masks.size)),
+    );
     const maskWidth = Math.max(1, Math.round(size.x * scale));
     const maskHeight = Math.max(1, Math.round(size.y * scale));
     const target = renderer.getRenderTarget();

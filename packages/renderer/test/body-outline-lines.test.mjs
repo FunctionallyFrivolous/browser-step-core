@@ -373,6 +373,7 @@ test("body masks are cached, bounded for export and restore renderer state", () 
   assert.equal(color.getHex(), 0x123456);
   assert.equal(alpha, 0.7);
   assert.deepEqual([outlines.masks.get(1).width, outlines.masks.get(1).height], [1024, 768]);
+  assert.equal(outlines.masks.get(1).depthBuffer, false);
   outlines.renderMasks(renderer, camera, 600);
   assert.equal(renders, 1);
   camera.position.x = 1;
