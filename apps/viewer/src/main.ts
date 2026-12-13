@@ -174,16 +174,34 @@ edgeThicknessControl.append(
 );
 
 const edgeDepthBiasControl = document.createElement("label");
+edgeDepthBiasControl.className = "depth-bias-control";
 const edgeDepthBiasSlider = document.createElement("input");
 edgeDepthBiasSlider.type = "range";
 edgeDepthBiasSlider.min = "0";
 edgeDepthBiasSlider.max = "3";
 edgeDepthBiasSlider.step = "0.05";
 edgeDepthBiasSlider.value = String(DEFAULT_EDGE_DEPTH_BIAS);
-edgeDepthBiasSlider.setAttribute("aria-label", "Edge depth bias (temporary)");
+edgeDepthBiasSlider.setAttribute("aria-label", "Hard and soft edge depth bias (temporary)");
 const edgeDepthBiasValue = document.createElement("output");
 edgeDepthBiasValue.textContent = edgeDepthBiasSlider.value;
-edgeDepthBiasControl.append("Edge depth bias (temporary)", edgeDepthBiasSlider, edgeDepthBiasValue);
+edgeDepthBiasControl.append("Hard and soft edge depth bias (temporary)", edgeDepthBiasSlider, edgeDepthBiasValue);
+
+const outlineDepthBiasControl = document.createElement("label");
+outlineDepthBiasControl.className = "depth-bias-control";
+const outlineDepthBiasSlider = document.createElement("input");
+outlineDepthBiasSlider.type = "range";
+outlineDepthBiasSlider.min = "0";
+outlineDepthBiasSlider.max = "3";
+outlineDepthBiasSlider.step = "0.05";
+outlineDepthBiasSlider.value = String(DEFAULT_EDGE_DEPTH_BIAS);
+outlineDepthBiasSlider.setAttribute("aria-label", "Outline and silhouette depth bias (temporary)");
+const outlineDepthBiasValue = document.createElement("output");
+outlineDepthBiasValue.textContent = outlineDepthBiasSlider.value;
+outlineDepthBiasControl.append(
+  "Outline and silhouette depth bias (temporary)",
+  outlineDepthBiasSlider,
+  outlineDepthBiasValue,
+);
 
 const edgeDashControl = document.createElement("label");
 edgeDashControl.className = "edge-dash-control";
@@ -252,7 +270,14 @@ viewport.className = "viewport";
 
 const viewer = document.createElement("section");
 viewer.className = "viewer";
-viewer.append(heading, status, selectionStatus, viewport);
+viewer.append(
+  heading,
+  status,
+  selectionStatus,
+  viewport,
+  edgeDepthBiasControl,
+  outlineDepthBiasControl,
+);
 
 const controls = document.createElement("section");
 controls.className = "controls";
@@ -268,7 +293,6 @@ controls.append(
   backgroundColorControl,
   opacityControl,
   edgeThicknessControl,
-  edgeDepthBiasControl,
   edgeDashControl,
   projectionSelect,
   orbitModeControl,
@@ -358,6 +382,11 @@ const renderer = createStepRenderer(viewport, (faceIndex, bodyIndex, edgeIndex) 
 edgeDepthBiasSlider.addEventListener("input", () => {
   renderer.setEdgeDepthBias(Number(edgeDepthBiasSlider.value));
   edgeDepthBiasValue.textContent = edgeDepthBiasSlider.value;
+});
+
+outlineDepthBiasSlider.addEventListener("input", () => {
+  renderer.setOutlineDepthBias(Number(outlineDepthBiasSlider.value));
+  outlineDepthBiasValue.textContent = outlineDepthBiasSlider.value;
 });
 
 function setSnapViewMode(enabled: boolean): void {

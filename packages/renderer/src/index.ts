@@ -1636,6 +1636,7 @@ export function createStepRenderer(
   setShadingIntensity(intensity: number, bodyIndices?: readonly number[]): void;
   setEdgeThickness(edgeThickness: number, edgeIndices?: readonly number[]): void;
   setEdgeDepthBias(bias: number): void;
+  setOutlineDepthBias(bias: number): void;
   setShowSmoothEdges(showSmoothEdges: boolean): void;
   exportPng(transparent: boolean): string;
   dispose(): void;
@@ -1675,8 +1676,9 @@ export function createStepRenderer(
   let selectedEdgeIndices: readonly number[] = [];
   let edgeThickness = 1;
   const edgeDepthBias = { value: DEFAULT_EDGE_DEPTH_BIAS };
-  silhouettePass.setEdgeDepthBias(edgeDepthBias);
-  outlineLines.setEdgeDepthBias(edgeDepthBias);
+  const outlineDepthBias = { value: DEFAULT_EDGE_DEPTH_BIAS };
+  silhouettePass.setEdgeDepthBias(outlineDepthBias);
+  outlineLines.setEdgeDepthBias(outlineDepthBias);
   let edgeDashSize = 0;
   let showSmoothEdges = true;
   let animationFrame = 0;
@@ -2083,7 +2085,10 @@ export function createStepRenderer(
     setEdgeThickness,
     setEdgeDepthBias: (bias) => {
       edgeDepthBias.value = Math.max(Number.isFinite(bias) ? bias : 0, 0);
-      silhouettePass.setEdgeDepthBias(edgeDepthBias);
+    },
+    setOutlineDepthBias: (bias) => {
+      outlineDepthBias.value = Math.max(Number.isFinite(bias) ? bias : 0, 0);
+      silhouettePass.setEdgeDepthBias(outlineDepthBias);
     },
     setShowSmoothEdges,
     exportPng: (transparent) => capturePng(renderer, scene, render, resizeRenderBuffers, transparent),

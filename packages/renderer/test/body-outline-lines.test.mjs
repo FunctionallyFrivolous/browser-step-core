@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three";
 import { BodyOutlineLines } from "../src/body-outline-lines.ts";
+import { createGeometryGroup } from "../src/index.ts";
 
 function fixture() {
   const group = new THREE.Group();
@@ -26,6 +27,37 @@ function fixture() {
 function outline(group) {
   return group.children.find((child) => child.userData.isBodyOutline);
 }
+
+test("regular edges and body outlines use independent depth bias values", () => {
+  const edgeDepthBias = { value: 0.5 };
+  const outlineDepthBias = { value: 1.5 };
+  const group = createGeometryGroup([{
+    faceIndex: 0,
+    bodyIndex: 1,
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+    indices: new Uint32Array([0, 1, 2]),
+    edges: [{ edgeIndex: 0, positions: new Float32Array([0, 0, 0, 1, 0, 0]) }],
+  }], "flat", 0.5, 1, true, edgeDepthBias);
+  group.userData.bodyOutlines.set(1, { color: 0x123456, thickness: 2, dashSize: 0 });
+  const outlines = new BodyOutlineLines();
+  outlines.setGroup(group);
+  outlines.setEdgeDepthBias(outlineDepthBias);
+  const camera = new THREE.OrthographicCamera(-2, 2, 2, -2, 0.1, 100);
+  camera.position.z = 10;
+  outlines.update(camera, 100, 100);
+  outlines.attach();
+  const edge = group.children.find((child) => child.userData.isTopologicalEdgeLine);
+  const bodyOutline = outline(group);
+  assert.equal(edge.material.uniforms.edgeDepthBias, edgeDepthBias);
+  assert.equal(bodyOutline.material.uniforms.edgeDepthBias, outlineDepthBias);
+  edgeDepthBias.value = 0.75;
+  assert.equal(edge.material.uniforms.edgeDepthBias.value, 0.75);
+  assert.equal(bodyOutline.material.uniforms.edgeDepthBias.value, 1.5);
+  outlineDepthBias.value = 2;
+  assert.equal(bodyOutline.material.uniforms.edgeDepthBias.value, 2);
+  assert.equal(edge.material.uniforms.edgeDepthBias.value, 0.75);
+  outlines.dispose();
+});
 
 test("outlines are body-space depth-tested lines with model-space dash distances", () => {
   const { group, camera, outlines } = fixture();
