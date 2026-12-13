@@ -7,6 +7,7 @@ import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js
 import {
   createDepthBiasedLineMaterial,
   DEFAULT_EDGE_DEPTH_BIAS,
+  DEFAULT_OUTLINE_DEPTH_BIAS,
   type EdgeDepthBiasUniform,
 } from "./edge-depth-bias.ts";
 import { BodySilhouettePass, type BodyOutlineStyle } from "./body-silhouette.ts";
@@ -14,7 +15,7 @@ import { BodyOutlineLines } from "./body-outline-lines.ts";
 import { capturePng, pngOutlineScale } from "./png.ts";
 import type { CameraProjection, StyleState, ViewState } from "@browser-step/core";
 
-export { DEFAULT_EDGE_DEPTH_BIAS } from "./edge-depth-bias.ts";
+export { DEFAULT_EDGE_DEPTH_BIAS, DEFAULT_OUTLINE_DEPTH_BIAS } from "./edge-depth-bias.ts";
 
 export interface TriangleMesh {
   positions: Float32Array;
@@ -1676,7 +1677,7 @@ export function createStepRenderer(
   let selectedEdgeIndices: readonly number[] = [];
   let edgeThickness = 1;
   const edgeDepthBias = { value: DEFAULT_EDGE_DEPTH_BIAS };
-  const outlineDepthBias = { value: DEFAULT_EDGE_DEPTH_BIAS };
+  const outlineDepthBias = { value: DEFAULT_OUTLINE_DEPTH_BIAS };
   silhouettePass.setEdgeDepthBias(outlineDepthBias);
   outlineLines.setEdgeDepthBias(outlineDepthBias);
   let edgeDashSize = 0;

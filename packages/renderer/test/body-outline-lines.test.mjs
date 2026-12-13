@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three";
 import { BodyOutlineLines } from "../src/body-outline-lines.ts";
-import { createGeometryGroup } from "../src/index.ts";
+import {
+  createGeometryGroup,
+  DEFAULT_EDGE_DEPTH_BIAS,
+  DEFAULT_OUTLINE_DEPTH_BIAS,
+} from "../src/index.ts";
 
 function fixture() {
   const group = new THREE.Group();
@@ -27,6 +31,29 @@ function fixture() {
 function outline(group) {
   return group.children.find((child) => child.userData.isBodyOutline);
 }
+
+test("uses the configured default depth bias for regular edges and outlines", () => {
+  const group = createGeometryGroup([{
+    faceIndex: 0,
+    bodyIndex: 1,
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+    indices: new Uint32Array([0, 1, 2]),
+    edges: [{ edgeIndex: 0, positions: new Float32Array([0, 0, 0, 1, 0, 0]) }],
+  }]);
+  group.userData.bodyOutlines.set(1, { color: 0x123456, thickness: 2, dashSize: 0 });
+  const outlines = new BodyOutlineLines();
+  outlines.setGroup(group);
+  const camera = new THREE.OrthographicCamera(-2, 2, 2, -2, 0.1, 100);
+  camera.position.z = 10;
+  outlines.update(camera, 100, 100);
+  outlines.attach();
+  const edge = group.children.find((child) => child.userData.isTopologicalEdgeLine);
+  assert.equal(DEFAULT_EDGE_DEPTH_BIAS, 0.75);
+  assert.equal(edge.material.uniforms.edgeDepthBias.value, 0.75);
+  assert.equal(DEFAULT_OUTLINE_DEPTH_BIAS, 1.5);
+  assert.equal(outline(group).material.uniforms.edgeDepthBias.value, 1.5);
+  outlines.dispose();
+});
 
 test("regular edges and body outlines use independent depth bias values", () => {
   const edgeDepthBias = { value: 0.5 };

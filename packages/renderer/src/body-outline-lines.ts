@@ -4,7 +4,7 @@ import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import {
   createDepthBiasedLineMaterial,
-  DEFAULT_EDGE_DEPTH_BIAS,
+  DEFAULT_OUTLINE_DEPTH_BIAS,
   type EdgeDepthBiasUniform,
 } from "./edge-depth-bias.ts";
 import type { BodyOutlineStyle } from "./body-silhouette.ts";
@@ -33,7 +33,7 @@ export class BodyOutlineLines {
   private lines: LineSegments2[] = [];
   private meshKey = "";
   private viewKey = "";
-  private edgeDepthBias: EdgeDepthBiasUniform = { value: DEFAULT_EDGE_DEPTH_BIAS };
+  private edgeDepthBias: EdgeDepthBiasUniform = { value: DEFAULT_OUTLINE_DEPTH_BIAS };
 
   setEdgeDepthBias(edgeDepthBias: EdgeDepthBiasUniform): void {
     this.edgeDepthBias = edgeDepthBias;

@@ -1,6 +1,7 @@
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 
-export const DEFAULT_EDGE_DEPTH_BIAS = 0.5;
+export const DEFAULT_EDGE_DEPTH_BIAS = 0.75;
+export const DEFAULT_OUTLINE_DEPTH_BIAS = 1.5;
 
 export interface EdgeDepthBiasUniform {
   value: number;
