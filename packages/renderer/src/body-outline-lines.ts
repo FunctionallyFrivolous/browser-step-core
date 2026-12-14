@@ -33,10 +33,17 @@ export class BodyOutlineLines {
   private lines: LineSegments2[] = [];
   private meshKey = "";
   private viewKey = "";
+  private includeOccluded = false;
   private edgeDepthBias: EdgeDepthBiasUniform = { value: DEFAULT_OUTLINE_DEPTH_BIAS };
 
   setEdgeDepthBias(edgeDepthBias: EdgeDepthBiasUniform): void {
     this.edgeDepthBias = edgeDepthBias;
+  }
+
+  setIncludeOccluded(include: boolean): void {
+    if (this.includeOccluded === include) return;
+    this.includeOccluded = include;
+    this.viewKey = "";
   }
 
   setGroup(group: THREE.Group): void {
@@ -101,7 +108,7 @@ export class BodyOutlineLines {
     const eye = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld).applyMatrix4(inverse);
     const direction = new THREE.Vector3(0, 0, 1)
       .transformDirection(camera.matrixWorld).transformDirection(inverse);
-    const visibility = new OutlineVisibility(faces, camera, group);
+    const visibility = this.includeOccluded ? undefined : new OutlineVisibility(faces, camera, group);
 
     for (const [bodyIndex, body] of this.bodies) {
       const outlineStyle = styles.get(bodyIndex);
@@ -144,9 +151,9 @@ export class BodyOutlineLines {
           dashed: !isSelected && style.dashSize > 0,
           dashSize: style.dashSize,
           gapSize: style.dashSize,
-          depthTest: false,
-          depthWrite: false,
-          transparent: true,
+          depthTest: this.includeOccluded && !isSelected,
+          depthWrite: this.includeOccluded && !isSelected,
+          transparent: !this.includeOccluded || isSelected,
         };
         const material = isSelected
           ? new LineMaterial(materialOptions)
@@ -159,7 +166,7 @@ export class BodyOutlineLines {
         line.userData.bodyIndex = bodyIndex;
         line.userData.isSelectionHighlight = isSelected;
         if (isSelected) line.layers.set(1);
-        line.renderOrder = 2;
+        line.renderOrder = this.includeOccluded && !isSelected ? 0 : 2;
         line.frustumCulled = false;
         this.lines.push(line);
       }
@@ -248,7 +255,7 @@ export class BodyOutlineLines {
     return result;
   }
 
-  private chainEdges(vertices: THREE.Vector3[], edges: Edge[], visibility: OutlineVisibility): { positions: number[]; distances: number[] } {
+  private chainEdges(vertices: THREE.Vector3[], edges: Edge[], visibility?: OutlineVisibility): { positions: number[]; distances: number[] } {
     const adjacency = new Map<number, number[]>();
     edges.forEach((edge, index) => {
       for (const vertex of [edge.a, edge.b]) {
@@ -271,7 +278,7 @@ export class BodyOutlineLines {
         const a = vertices[vertex];
         const b = vertices[next];
         const end = distance + a.distanceTo(b);
-        for (const [startFraction, endFraction] of visibility.visibleIntervals(a, b, edge.triangles)) {
+        for (const [startFraction, endFraction] of visibility?.visibleIntervals(a, b, edge.triangles) ?? [[0, 1]]) {
           const start = a.clone().lerp(b, startFraction);
           const finish = a.clone().lerp(b, endFraction);
           positions.push(start.x, start.y, start.z, finish.x, finish.y, finish.z);

@@ -1613,6 +1613,7 @@ export function createStepRenderer(
   setSelectionScope(scope: SelectionScope): void;
   setFacePickingOnly(enabled: boolean): void;
   setHiddenBodies(bodyIndices: readonly number[]): void;
+  setIncludeOccludedOutlines(include: boolean): void;
   getBodyOutlines(): number[];
   getBodyOutlineStyle(bodyIndex: number, silhouette?: boolean): BodyOutlineStyle | undefined;
   setSelectedOutlines(bodyIndices: readonly number[], silhouette?: boolean): void;
@@ -2053,6 +2054,7 @@ export function createStepRenderer(
     setSelectionScope,
     setFacePickingOnly,
     setHiddenBodies,
+    setIncludeOccludedOutlines: (include) => outlineLines.setIncludeOccluded(include),
     getBodyOutlines,
     getBodyOutlineStyle,
     setSelectedOutlines,

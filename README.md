@@ -38,6 +38,8 @@ changing the model.
 Body outline and silhouette strokes follow camera-visible triangle contours.
 Faces occlude these contours even when transparent; visibility is determined
 along the stroke centerline, so its full width remains visible.
+Enable **Include occluded outlines** to restore the original contour recognition
+and depth-tested rendering, including for silhouette edges.
 Use **Undo** and **Redo** (or Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z) for appearance,
 background, body visibility, and projection changes. Color picker and slider
 adjustments are recorded once when completed. Loading another model clears the history.
