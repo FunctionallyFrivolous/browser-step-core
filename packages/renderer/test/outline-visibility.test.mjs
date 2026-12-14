@@ -53,6 +53,69 @@ test("clips segments at the near plane before projection", () => {
   close(visibility.visibleIntervals(new THREE.Vector3(0, 0, 9.5), new THREE.Vector3(0, 0, 6)), [[1 / 7, 1]]);
 });
 
+test("projects shared indexed vertices once per visibility update", () => {
+  const { group, camera } = setup();
+  const face = rectangle(-0.5, 0.5, 2);
+  group.add(face);
+  group.updateWorldMatrix(true, true);
+  const original = THREE.Vector4.prototype.applyMatrix4;
+  let transforms = 0;
+  THREE.Vector4.prototype.applyMatrix4 = function (matrix) {
+    transforms++;
+    return original.call(this, matrix);
+  };
+  try {
+    new OutlineVisibility([face], camera, group);
+    assert.equal(transforms, 4);
+    camera.position.x = 1;
+    new OutlineVisibility([face], camera, group);
+    assert.equal(transforms, 8);
+  } finally {
+    THREE.Vector4.prototype.applyMatrix4 = original;
+  }
+});
+
+test("indexed and non-indexed occluders agree when triangles cross clipping planes", () => {
+  for (const perspective of [false, true]) {
+    const { group, camera } = setup(perspective);
+    camera.far = 12;
+    camera.updateProjectionMatrix();
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute([
+      -1, -1, 9.5, 1, -1, 8, 1, 1, 8, -1, 1, -3,
+    ], 3));
+    geometry.setIndex([0, 1, 2, 0, 2, 3]);
+    const indexed = new THREE.Mesh(geometry);
+    const expanded = new THREE.Mesh(geometry.toNonIndexed());
+    group.add(indexed, expanded);
+    group.updateWorldMatrix(true, true);
+    for (const x of [0, 1]) {
+      camera.position.x = x;
+      camera.lookAt(0, 0, 0);
+      const a = new THREE.Vector3(-3, 0, 7);
+      const b = new THREE.Vector3(3, 0, 7);
+      const expected = new OutlineVisibility([expanded], camera, group).visibleIntervals(a, b);
+      assert.ok(expected.length > 0 && (expected.length > 1 || expected[0][0] > 0 || expected[0][1] < 1));
+      close(new OutlineVisibility([indexed], camera, group).visibleIntervals(a, b), expected);
+    }
+  }
+});
+
+test("partitioned occlusion tree finds separated and overlapping triangles", () => {
+  const { group, camera } = setup();
+  const faces = Array.from({ length: 12 }, (_, i) => rectangle(-3 + i * 0.5, -2.75 + i * 0.5, 2));
+  faces.push(rectangle(-3, -2.75, 2), rectangle(-3, -2.75, 2));
+  group.add(...faces);
+  group.updateWorldMatrix(true, true);
+  const expected = [[0, 0.125]];
+  for (let i = 0; i < 11; i++) expected.push([(1.25 + i * 0.5) / 8, (1.5 + i * 0.5) / 8]);
+  expected.push([6.75 / 8, 1]);
+  const a = new THREE.Vector3(-4, 0, 0);
+  const b = new THREE.Vector3(4, 0, 0);
+  close(new OutlineVisibility(faces, camera, group).visibleIntervals(a, b), expected);
+  close(new OutlineVisibility(faces.reverse(), camera, group).visibleIntervals(a, b), expected);
+});
+
 test("incident edge-on triangles do not occlude their own edges in either direction", () => {
   const { group, camera } = setup();
   camera.far = 1000;

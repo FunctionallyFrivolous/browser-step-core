@@ -28,22 +28,40 @@ function project(point: THREE.Vector4): ProjectedPoint {
   return { x: point.x / point.w, y: point.y / point.w, z: point.z / point.w };
 }
 
-function makeTree(triangles: Triangle[]): Node | undefined {
-  if (!triangles.length) return undefined;
+function makeTree(triangles: Triangle[], start = 0, end = triangles.length): Node | undefined {
+  if (start === end) return undefined;
   const bounds = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
-  for (const triangle of triangles) {
+  for (let i = start; i < end; i++) {
+    const triangle = triangles[i];
     bounds.minX = Math.min(bounds.minX, triangle.minX);
     bounds.minY = Math.min(bounds.minY, triangle.minY);
     bounds.maxX = Math.max(bounds.maxX, triangle.maxX);
     bounds.maxY = Math.max(bounds.maxY, triangle.maxY);
   }
-  if (triangles.length <= 8) return { ...bounds, triangles };
+  if (end - start <= 8) return { ...bounds, triangles: triangles.slice(start, end) };
   const x = bounds.maxX - bounds.minX >= bounds.maxY - bounds.minY;
-  triangles.sort((a, b) => x
-    ? a.minX + a.maxX - b.minX - b.maxX
-    : a.minY + a.maxY - b.minY - b.maxY);
-  const middle = Math.floor(triangles.length / 2);
-  return { ...bounds, left: makeTree(triangles.slice(0, middle)), right: makeTree(triangles.slice(middle)) };
+  const center = (triangle: Triangle) => x ? triangle.minX + triangle.maxX : triangle.minY + triangle.maxY;
+  const middle = Math.floor((start + end) / 2);
+  let lo = start;
+  let hi = end - 1;
+  while (lo < hi) {
+    const pivot = center(triangles[Math.floor((lo + hi) / 2)]);
+    let i = lo;
+    let j = hi;
+    while (i <= j) {
+      while (center(triangles[i]) < pivot) i++;
+      while (center(triangles[j]) > pivot) j--;
+      if (i <= j) {
+        [triangles[i], triangles[j]] = [triangles[j], triangles[i]];
+        i++;
+        j--;
+      }
+    }
+    if (middle <= j) hi = j;
+    else if (middle >= i) lo = i;
+    else break;
+  }
+  return { ...bounds, left: makeTree(triangles, start, middle), right: makeTree(triangles, middle, end) };
 }
 
 function intersectLinear(interval: Interval, start: number, end: number): boolean {
@@ -99,21 +117,33 @@ export class OutlineVisibility {
       const indices = face.geometry.getIndex();
       const transform = projection.clone().multiply(face.matrixWorld);
       const count = indices?.count ?? positions.count;
+      const vertices: (THREE.Vector4 | undefined)[] = [];
+      const vertex = (index: number) => {
+        if (indices && vertices[index]) return vertices[index]!;
+        const point = new THREE.Vector4(positions.getX(index), positions.getY(index), positions.getZ(index), 1)
+          .applyMatrix4(transform);
+        if (indices) vertices[index] = point;
+        return point;
+      };
       for (let i = 0; i + 2 < count; i += 3) {
-        let polygon = [0, 1, 2].map((offset) => {
-          const index = indices ? indices.getX(i + offset) : i + offset;
-          return new THREE.Vector4(positions.getX(index), positions.getY(index), positions.getZ(index), 1).applyMatrix4(transform);
-        });
-        polygon = clipPolygon(polygon, (p) => p.z + p.w);
-        polygon = clipPolygon(polygon, (p) => p.w - p.z);
+        let polygon = [
+          vertex(indices ? indices.getX(i) : i),
+          vertex(indices ? indices.getX(i + 1) : i + 1),
+          vertex(indices ? indices.getX(i + 2) : i + 2),
+        ];
+        if (polygon.every((p) => p.z + p.w < 0) || polygon.every((p) => p.w - p.z < 0)) continue;
+        if (polygon.some((p) => p.z + p.w < 0)) polygon = clipPolygon(polygon, (p) => p.z + p.w);
+        if (polygon.some((p) => p.w - p.z < 0)) polygon = clipPolygon(polygon, (p) => p.w - p.z);
         if (polygon.length < 3) continue;
         const projected = polygon.map(project);
         for (let j = 1; j + 1 < projected.length; j++) {
           const points: Triangle["points"] = [projected[0], projected[j], projected[j + 1]];
           triangles.push({
             points, face, index: i,
-            minX: Math.min(...points.map((p) => p.x)), maxX: Math.max(...points.map((p) => p.x)),
-            minY: Math.min(...points.map((p) => p.y)), maxY: Math.max(...points.map((p) => p.y)),
+            minX: Math.min(points[0].x, points[1].x, points[2].x),
+            maxX: Math.max(points[0].x, points[1].x, points[2].x),
+            minY: Math.min(points[0].y, points[1].y, points[2].y),
+            maxY: Math.max(points[0].y, points[1].y, points[2].y),
           });
         }
       }
@@ -141,6 +171,8 @@ export class OutlineVisibility {
           node.maxY < bounds.minY || node.minY > bounds.maxY) return;
       if (node.triangles) {
         for (const triangle of node.triangles) {
+          if (triangle.maxX < bounds.minX || triangle.minX > bounds.maxX ||
+              triangle.maxY < bounds.minY || triangle.minY > bounds.maxY) continue;
           if (incident.some(({ face, index }) => face === triangle.face && index === triangle.index)) continue;
           const interval = occludedInterval(p, q, triangle, this.depthDifference);
           if (interval) hidden.push(interval);
