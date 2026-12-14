@@ -3,7 +3,8 @@ import * as THREE from "three";
 type Interval = [number, number];
 interface ProjectedPoint { x: number; y: number; z: number; }
 interface Bounds { minX: number; minY: number; maxX: number; maxY: number; }
-interface Triangle extends Bounds { points: [ProjectedPoint, ProjectedPoint, ProjectedPoint]; }
+export interface OutlineTriangle { face: THREE.Mesh; index: number; }
+interface Triangle extends Bounds, OutlineTriangle { points: [ProjectedPoint, ProjectedPoint, ProjectedPoint]; }
 interface Node extends Bounds { triangles?: Triangle[]; left?: Node; right?: Node; }
 
 const epsilon = 1e-9;
@@ -110,7 +111,7 @@ export class OutlineVisibility {
         for (let j = 1; j + 1 < projected.length; j++) {
           const points: Triangle["points"] = [projected[0], projected[j], projected[j + 1]];
           triangles.push({
-            points,
+            points, face, index: i,
             minX: Math.min(...points.map((p) => p.x)), maxX: Math.max(...points.map((p) => p.x)),
             minY: Math.min(...points.map((p) => p.y)), maxY: Math.max(...points.map((p) => p.y)),
           });
@@ -120,7 +121,7 @@ export class OutlineVisibility {
     this.tree = makeTree(triangles);
   }
 
-  visibleIntervals(start: THREE.Vector3, end: THREE.Vector3): Interval[] {
+  visibleIntervals(start: THREE.Vector3, end: THREE.Vector3, incident: readonly OutlineTriangle[] = []): Interval[] {
     const a = new THREE.Vector4(start.x, start.y, start.z, 1).applyMatrix4(this.matrix);
     const b = new THREE.Vector4(end.x, end.y, end.z, 1).applyMatrix4(this.matrix);
     const clipped: Interval = [0, 1];
@@ -140,6 +141,7 @@ export class OutlineVisibility {
           node.maxY < bounds.minY || node.minY > bounds.maxY) return;
       if (node.triangles) {
         for (const triangle of node.triangles) {
+          if (incident.some(({ face, index }) => face === triangle.face && index === triangle.index)) continue;
           const interval = occludedInterval(p, q, triangle, this.depthDifference);
           if (interval) hidden.push(interval);
         }

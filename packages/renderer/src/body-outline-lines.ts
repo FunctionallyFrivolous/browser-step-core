@@ -8,12 +8,11 @@ import {
   type EdgeDepthBiasUniform,
 } from "./edge-depth-bias.ts";
 import type { BodyOutlineStyle } from "./body-silhouette.ts";
-import { OutlineVisibility } from "./outline-visibility.ts";
+import { OutlineVisibility, type OutlineTriangle } from "./outline-visibility.ts";
 
-interface Triangle {
+interface Triangle extends OutlineTriangle {
   normal: THREE.Vector3;
   point: THREE.Vector3;
-  face: THREE.Mesh;
 }
 
 interface Edge {
@@ -233,7 +232,7 @@ export class BodyOutlineLines {
         const normal = new THREE.Vector3().subVectors(body.vertices[b], point)
           .cross(new THREE.Vector3().subVectors(body.vertices[c], point));
         if (normal.lengthSq() === 0) continue;
-        const triangle = { point, normal, face };
+        const triangle = { point, normal, face, index: i };
         for (const [u, v] of [[a, b], [b, c], [c, a]]) {
           const key = u < v ? `${u},${v}` : `${v},${u}`;
           let edge = edges.get(key);
@@ -272,7 +271,7 @@ export class BodyOutlineLines {
         const a = vertices[vertex];
         const b = vertices[next];
         const end = distance + a.distanceTo(b);
-        for (const [startFraction, endFraction] of visibility.visibleIntervals(a, b)) {
+        for (const [startFraction, endFraction] of visibility.visibleIntervals(a, b, edge.triangles)) {
           const start = a.clone().lerp(b, startFraction);
           const finish = a.clone().lerp(b, endFraction);
           positions.push(start.x, start.y, start.z, finish.x, finish.y, finish.z);

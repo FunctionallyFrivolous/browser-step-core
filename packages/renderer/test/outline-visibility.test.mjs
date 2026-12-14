@@ -53,6 +53,89 @@ test("clips segments at the near plane before projection", () => {
   close(visibility.visibleIntervals(new THREE.Vector3(0, 0, 9.5), new THREE.Vector3(0, 0, 6)), [[1 / 7, 1]]);
 });
 
+test("incident edge-on triangles do not occlude their own edges in either direction", () => {
+  const { group, camera } = setup();
+  camera.far = 1000;
+  camera.updateProjectionMatrix();
+  camera.position.set(180, 180, 240);
+  camera.lookAt(0, 0, 0);
+  camera.updateMatrixWorld();
+  const geometry = new THREE.BufferGeometry();
+  const coordinates = [
+    20.69297981262207, 16.128496170043945, 26.484344482421875,
+    19.63066864013672, 7.143758773803711, 19.411197662353516,
+    20.544048309326172, 12.54344367980957, 23.832326889038086,
+  ];
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(coordinates, 3));
+  const face = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial());
+  group.add(face);
+  group.updateWorldMatrix(true, true);
+  const visibility = new OutlineVisibility([face], camera, group);
+  const a = new THREE.Vector3().fromArray(coordinates, 0);
+  const b = new THREE.Vector3().fromArray(coordinates, 3);
+  const incident = [{ face, index: 0 }];
+  close(visibility.visibleIntervals(a, b, incident), [[0, 1]]);
+  close(visibility.visibleIntervals(b, a, incident), [[0, 1]]);
+});
+
+test("non-incident triangles of the same face still occlude an edge", () => {
+  const { group, camera } = setup();
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute([
+    -2, 0, 0, 2, 0, 0, 0, -2, 0,
+    -0.5, -1, 2, 0.5, -1, 2, 0.5, 1, 2,
+    -0.5, -1, 2, 0.5, 1, 2, -0.5, 1, 2,
+  ], 3));
+  const face = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial());
+  group.add(face);
+  group.updateWorldMatrix(true, true);
+  const visibility = new OutlineVisibility([face], camera, group);
+  close(visibility.visibleIntervals(
+    new THREE.Vector3(-2, 0, 0), new THREE.Vector3(2, 0, 0), [{ face, index: 0 }],
+  ), [[0, 0.375], [0.625, 1]]);
+});
+
+test("outlines and silhouettes retain an incident edge-on contour", () => {
+  const { group, camera } = setup();
+  camera.far = 1000;
+  camera.updateProjectionMatrix();
+  camera.position.set(180, 180, 240);
+  camera.lookAt(0, 0, 0);
+  const a = new THREE.Vector3(20.69297981262207, 16.128496170043945, 26.484344482421875);
+  const b = new THREE.Vector3(19.63066864013672, 7.143758773803711, 19.411197662353516);
+  const c = new THREE.Vector3(20.544048309326172, 12.54344367980957, 23.832326889038086);
+  const d = a.clone().add(b).sub(c);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute([
+    ...a.toArray(), ...b.toArray(), ...c.toArray(), ...d.toArray(),
+  ], 3));
+  geometry.setIndex([0, 1, 2, 0, 1, 3]);
+  const face = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial());
+  face.userData.bodyIndex = 1;
+  group.add(face);
+  const style = { color: 0, thickness: 1, dashSize: 0 };
+  group.userData.bodyOutlines = new Map([[1, style]]);
+  group.userData.bodySilhouettes = new Map([[1, style]]);
+  const outlines = new BodyOutlineLines();
+  outlines.setGroup(group);
+  outlines.update(camera, 100, 100);
+  outlines.attach();
+  for (const silhouette of [false, true]) {
+    const line = group.children.find((child) =>
+      child.userData.isBodyOutline && child.userData.isBodySilhouette === silhouette);
+    assert.ok(line);
+    const positions = line.geometry.attributes.instanceStart.data.array;
+    const found = Array.from({ length: line.geometry.instanceCount }, (_, i) => {
+      const start = new THREE.Vector3().fromArray(positions, i * 6);
+      const end = new THREE.Vector3().fromArray(positions, i * 6 + 3);
+      return (start.distanceTo(a) < 1e-5 && end.distanceTo(b) < 1e-5) ||
+        (start.distanceTo(b) < 1e-5 && end.distanceTo(a) < 1e-5);
+    });
+    assert.ok(found.some(Boolean));
+  }
+  outlines.dispose();
+});
+
 test("tests depth continuously where a segment crosses a foreground face", () => {
   const { group, camera } = setup();
   const face = rectangle(-2, 2, 1);
