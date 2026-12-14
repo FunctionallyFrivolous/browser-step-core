@@ -320,6 +320,50 @@ test("the outline toggle does not change silhouette edges", () => {
   outlines.dispose();
 });
 
+test("hidden outlines skip occlusion checks unless outline selection needs them", () => {
+  const { group, camera } = setup();
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute([
+    -2, 0, 0, 2, 0, 0, 0, -2, 1, 0, -2, -1,
+  ], 3));
+  geometry.setIndex([0, 1, 2, 1, 0, 3]);
+  const face = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial());
+  face.userData.bodyIndex = 1;
+  group.userData.bodyOutlines = new Map([
+    [1, { color: 0, thickness: 0, dashSize: 0 }],
+    [2, { color: 0, thickness: 0, dashSize: 0 }],
+  ]);
+  group.userData.bodySilhouettes = new Map([
+    [1, { color: 0, thickness: 1, dashSize: 0 }],
+    [2, { color: 0, thickness: 0, dashSize: 0 }],
+  ]);
+  group.add(face, rectangle(-0.5, 0.5, 2));
+  const originalGetIndex = geometry.getIndex;
+  let indexReads = 0;
+  geometry.getIndex = function () {
+    indexReads++;
+    return originalGetIndex.call(this);
+  };
+  const outlines = new BodyOutlineLines();
+  outlines.setGroup(group);
+  outlines.update(camera, 100, 100);
+  outlines.attach();
+  assert.ok(group.children.some((child) => child.userData.isBodySilhouette));
+  indexReads = 0;
+  camera.position.x = 1;
+  camera.lookAt(0, 0, 0);
+  outlines.update(camera, 100, 100);
+  assert.equal(indexReads, 1);
+  outlines.attach();
+  group.userData.selectedOutlines = new Set([1]);
+  outlines.update(camera, 100, 100);
+  assert.equal(indexReads, 3);
+  outlines.attach();
+  assert.ok(group.children.some((child) =>
+    child.userData.isBodyOutline && child.userData.isSelectionHighlight));
+  outlines.dispose();
+});
+
 test("outlines and selected outlines use visible pieces and retain dash distances", () => {
   const { group, camera } = setup();
   group.userData.bodyOutlines = new Map([
