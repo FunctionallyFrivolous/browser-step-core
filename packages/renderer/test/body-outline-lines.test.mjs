@@ -86,7 +86,7 @@ test("regular edges and body outlines use independent depth bias values", () => 
   outlines.dispose();
 });
 
-test("outlines are body-space depth-tested lines with model-space dash distances", () => {
+test("outlines are body-space lines with model-space dash distances", () => {
   const { group, camera, outlines } = fixture();
   const edgeDepthBias = { value: 1.25 };
   outlines.setEdgeDepthBias(edgeDepthBias);
@@ -96,8 +96,8 @@ test("outlines are body-space depth-tested lines with model-space dash distances
   assert.equal(line.userData.bodyIndex, 1);
   assert.equal(line.material.color.getHex(), 0x123456);
   assert.equal(line.material.linewidth, 2);
-  assert.equal(line.material.depthTest, true);
-  assert.equal(line.material.depthWrite, true);
+  assert.equal(line.material.depthTest, false);
+  assert.equal(line.material.depthWrite, false);
   assert.equal(line.material.uniforms.edgeDepthBias, edgeDepthBias);
   assert.match(line.material.vertexShader, /edgeDepthBias \* linewidth \* unitsPerPixel/);
   assert.equal(line.material.dashSize, 0.25);
@@ -218,7 +218,7 @@ test("silhouettes are contours within one face, not open or shared face boundari
   assert.equal(silhouette.material.uniforms.edgeDepthBias, edgeDepthBias);
   assert.match(silhouette.material.vertexShader, /edgeDepthBias \* linewidth \* unitsPerPixel/);
   assert.equal(silhouette.material.dashSize, 0.5);
-  assert.equal(silhouette.material.depthTest, true);
+  assert.equal(silhouette.material.depthTest, false);
   assert.equal(lines().find((line) => line !== silhouette).geometry.instanceCount, 5);
   outlines.detach();
 

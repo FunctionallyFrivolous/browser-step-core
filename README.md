@@ -35,6 +35,9 @@ bodies; hidden bodies retain their colors.
 and switches to edge selection, so their appearance can be edited together.
 The **Background color** control changes the model viewport background without
 changing the model.
+Body outline and silhouette strokes follow camera-visible triangle contours.
+Faces occlude these contours even when transparent; visibility is determined
+along the stroke centerline, so its full width remains visible.
 Use **Undo** and **Redo** (or Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z) for appearance,
 background, body visibility, and projection changes. Color picker and slider
 adjustments are recorded once when completed. Loading another model clears the history.
