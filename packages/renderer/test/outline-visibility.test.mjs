@@ -53,6 +53,69 @@ test("clips segments at the near plane before projection", () => {
   close(visibility.visibleIntervals(new THREE.Vector3(0, 0, 9.5), new THREE.Vector3(0, 0, 6)), [[1 / 7, 1]]);
 });
 
+test("projects shared indexed vertices once per visibility update", () => {
+  const { group, camera } = setup();
+  const face = rectangle(-0.5, 0.5, 2);
+  group.add(face);
+  group.updateWorldMatrix(true, true);
+  const original = THREE.Vector4.prototype.applyMatrix4;
+  let transforms = 0;
+  THREE.Vector4.prototype.applyMatrix4 = function (matrix) {
+    transforms++;
+    return original.call(this, matrix);
+  };
+  try {
+    new OutlineVisibility([face], camera, group);
+    assert.equal(transforms, 4);
+    camera.position.x = 1;
+    new OutlineVisibility([face], camera, group);
+    assert.equal(transforms, 8);
+  } finally {
+    THREE.Vector4.prototype.applyMatrix4 = original;
+  }
+});
+
+test("indexed and non-indexed occluders agree when triangles cross clipping planes", () => {
+  for (const perspective of [false, true]) {
+    const { group, camera } = setup(perspective);
+    camera.far = 12;
+    camera.updateProjectionMatrix();
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute([
+      -1, -1, 9.5, 1, -1, 8, 1, 1, 8, -1, 1, -3,
+    ], 3));
+    geometry.setIndex([0, 1, 2, 0, 2, 3]);
+    const indexed = new THREE.Mesh(geometry);
+    const expanded = new THREE.Mesh(geometry.toNonIndexed());
+    group.add(indexed, expanded);
+    group.updateWorldMatrix(true, true);
+    for (const x of [0, 1]) {
+      camera.position.x = x;
+      camera.lookAt(0, 0, 0);
+      const a = new THREE.Vector3(-3, 0, 7);
+      const b = new THREE.Vector3(3, 0, 7);
+      const expected = new OutlineVisibility([expanded], camera, group).visibleIntervals(a, b);
+      assert.ok(expected.length > 0 && (expected.length > 1 || expected[0][0] > 0 || expected[0][1] < 1));
+      close(new OutlineVisibility([indexed], camera, group).visibleIntervals(a, b), expected);
+    }
+  }
+});
+
+test("partitioned occlusion tree finds separated and overlapping triangles", () => {
+  const { group, camera } = setup();
+  const faces = Array.from({ length: 12 }, (_, i) => rectangle(-3 + i * 0.5, -2.75 + i * 0.5, 2));
+  faces.push(rectangle(-3, -2.75, 2), rectangle(-3, -2.75, 2));
+  group.add(...faces);
+  group.updateWorldMatrix(true, true);
+  const expected = [[0, 0.125]];
+  for (let i = 0; i < 11; i++) expected.push([(1.25 + i * 0.5) / 8, (1.5 + i * 0.5) / 8]);
+  expected.push([6.75 / 8, 1]);
+  const a = new THREE.Vector3(-4, 0, 0);
+  const b = new THREE.Vector3(4, 0, 0);
+  close(new OutlineVisibility(faces, camera, group).visibleIntervals(a, b), expected);
+  close(new OutlineVisibility(faces.reverse(), camera, group).visibleIntervals(a, b), expected);
+});
+
 test("incident edge-on triangles do not occlude their own edges in either direction", () => {
   const { group, camera } = setup();
   camera.far = 1000;
@@ -160,7 +223,7 @@ test("maps perspective visibility transitions back to model-space distances", ()
   assert.ok(Math.abs(intervals[1][0] - 0.5) < 1e-5);
 });
 
-test("selected silhouettes exclude occluded portions", () => {
+test("selected silhouettes include occluded portions regardless of the outline toggle", () => {
   const { group, camera } = setup();
   const style = { color: 0, thickness: 0, dashSize: 0 };
   group.userData.bodyOutlines = new Map([[1, style], [2, style]]);
@@ -179,9 +242,9 @@ test("selected silhouettes exclude occluded portions", () => {
   outlines.update(camera, 100, 100);
   outlines.attach();
   const line = group.children.find((child) => child.userData.isBodySilhouette);
-  assert.equal(line.geometry.instanceCount, 2);
+  assert.equal(line.geometry.instanceCount, 1);
   const positions = line.geometry.attributes.instanceStart.data.array;
-  close([[positions[0], positions[3]], [positions[6], positions[9]]], [[-2, -0.5], [0.5, 2]]);
+  close([[positions[0], positions[3]]], [[-2, 2]]);
   outlines.detach();
   outlines.setIncludeOccluded(true);
   outlines.update(camera, 100, 100);
@@ -193,7 +256,111 @@ test("selected silhouettes exclude occluded portions", () => {
   outlines.setIncludeOccluded(false);
   outlines.update(camera, 100, 100);
   outlines.attach();
-  assert.equal(group.children.find((child) => child.userData.isBodySilhouette).geometry.instanceCount, 2);
+  assert.equal(group.children.find((child) => child.userData.isBodySilhouette).geometry.instanceCount, 1);
+  outlines.dispose();
+});
+
+test("the outline toggle does not change silhouette edges", () => {
+  const { group, camera } = setup();
+  const style = { color: 0, thickness: 1, dashSize: 0 };
+  group.userData.bodyOutlines = new Map([[1, style], [2, style]]);
+  group.userData.bodySilhouettes = new Map([[1, style], [2, style]]);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute([
+    -2, 0, 0, 2, 0, 0, 0, -2, 1,
+    2, 0, 0, -2, 0, 0, 0, -2, -1,
+  ], 3));
+  const face = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial());
+  face.userData.bodyIndex = 1;
+  group.add(face, rectangle(-0.5, 0.5, 2));
+  const outlines = new BodyOutlineLines();
+  outlines.setGroup(group);
+  const inspect = (includeOccluded) => {
+    outlines.setIncludeOccluded(includeOccluded);
+    outlines.update(camera, 100, 100);
+    outlines.attach();
+    const silhouette = group.children.find((child) => child.userData.isBodySilhouette);
+    const outline = group.children.find((child) => child.userData.isBodyOutline && !child.userData.isBodySilhouette);
+    const segmentsAtCenter = (line) => {
+      const positions = line.geometry.attributes.instanceStart.data.array;
+      return Array.from({ length: line.geometry.instanceCount }, (_, i) => [
+        positions[i * 6], positions[i * 6 + 3],
+      ]).filter((_, i) => Math.abs(positions[i * 6 + 1]) < 1e-6 && Math.abs(positions[i * 6 + 4]) < 1e-6);
+    };
+    const result = {
+      silhouetteSegments: segmentsAtCenter(silhouette),
+      silhouetteDepthTest: silhouette.material.depthTest,
+      silhouetteDepthWrite: silhouette.material.depthWrite,
+      silhouetteRenderOrder: silhouette.renderOrder,
+      outlineSegments: segmentsAtCenter(outline),
+      outlineDepthTest: outline.material.depthTest,
+      outlineDepthWrite: outline.material.depthWrite,
+      outlineRenderOrder: outline.renderOrder,
+    };
+    outlines.detach();
+    return result;
+  };
+  const excluded = inspect(false);
+  const included = inspect(true);
+  assert.deepEqual(excluded.silhouetteSegments, [[-2, 2]]);
+  assert.equal(excluded.silhouetteDepthTest, true);
+  assert.equal(excluded.silhouetteDepthWrite, true);
+  assert.equal(excluded.silhouetteRenderOrder, 0);
+  assert.deepEqual(included.silhouetteSegments, excluded.silhouetteSegments);
+  assert.equal(included.silhouetteDepthTest, excluded.silhouetteDepthTest);
+  assert.equal(included.silhouetteDepthWrite, excluded.silhouetteDepthWrite);
+  assert.equal(included.silhouetteRenderOrder, excluded.silhouetteRenderOrder);
+  assert.notDeepEqual(excluded.outlineSegments, included.outlineSegments);
+  assert.equal(excluded.outlineDepthTest, false);
+  assert.equal(excluded.outlineDepthWrite, false);
+  assert.equal(excluded.outlineRenderOrder, 2);
+  assert.equal(included.outlineDepthTest, true);
+  assert.equal(included.outlineDepthWrite, true);
+  assert.equal(included.outlineRenderOrder, 0);
+  outlines.dispose();
+});
+
+test("hidden outlines skip occlusion checks unless outline selection needs them", () => {
+  const { group, camera } = setup();
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute([
+    -2, 0, 0, 2, 0, 0, 0, -2, 1, 0, -2, -1,
+  ], 3));
+  geometry.setIndex([0, 1, 2, 1, 0, 3]);
+  const face = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial());
+  face.userData.bodyIndex = 1;
+  group.userData.bodyOutlines = new Map([
+    [1, { color: 0, thickness: 0, dashSize: 0 }],
+    [2, { color: 0, thickness: 0, dashSize: 0 }],
+  ]);
+  group.userData.bodySilhouettes = new Map([
+    [1, { color: 0, thickness: 1, dashSize: 0 }],
+    [2, { color: 0, thickness: 0, dashSize: 0 }],
+  ]);
+  group.add(face, rectangle(-0.5, 0.5, 2));
+  const originalGetIndex = geometry.getIndex;
+  let indexReads = 0;
+  geometry.getIndex = function () {
+    indexReads++;
+    return originalGetIndex.call(this);
+  };
+  const outlines = new BodyOutlineLines();
+  outlines.setGroup(group);
+  outlines.update(camera, 100, 100);
+  outlines.attach();
+  assert.ok(group.children.some((child) => child.userData.isBodySilhouette));
+  indexReads = 0;
+  camera.position.x = 1;
+  camera.lookAt(0, 0, 0);
+  outlines.update(camera, 100, 100);
+  assert.equal(indexReads, 1);
+  outlines.attach();
+  group.userData.selectedOutlines = new Set([1]);
+  outlines.update(camera, 100, 100);
+  assert.equal(indexReads, 3);
+  outlines.attach();
+  assert.ok(group.children.some((child) =>
+    child.userData.isBodyOutline && child.userData.isSelectionHighlight));
   outlines.dispose();
 });
 

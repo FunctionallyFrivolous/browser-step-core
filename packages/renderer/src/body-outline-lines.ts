@@ -108,38 +108,43 @@ export class BodyOutlineLines {
     const eye = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld).applyMatrix4(inverse);
     const direction = new THREE.Vector3(0, 0, 1)
       .transformDirection(camera.matrixWorld).transformDirection(inverse);
-    const visibility = this.includeOccluded ? undefined : new OutlineVisibility(faces, camera, group);
+    let visibility: OutlineVisibility | undefined;
 
     for (const [bodyIndex, body] of this.bodies) {
       const outlineStyle = styles.get(bodyIndex);
       const silhouetteStyle = silhouetteStyles.get(bodyIndex) ?? outlineStyle;
       if (!outlineStyle || !silhouetteStyle || hidden?.has(bodyIndex)) continue;
+      const outlineSelected = selected?.has(bodyIndex) ?? false;
+      const silhouetteSelected = selectedSilhouettes?.has(bodyIndex) ?? false;
+      const needsOutline = outlineStyle.thickness > 0 || outlineSelected;
+      const needsSilhouette = silhouetteStyle.thickness > 0 || silhouetteSelected;
       const outlineEdges: Edge[] = [];
       const silhouetteEdges: Edge[] = [];
       for (const edge of body.edges) {
+        if (!needsOutline && !needsSilhouette) continue;
         let front = false;
         let back = false;
-        const faceSides = new Map<THREE.Mesh, number>();
+        const faceSides = needsSilhouette ? new Map<THREE.Mesh, number>() : undefined;
         for (const triangle of edge.triangles) {
           const view = perspective ? eye.clone().sub(triangle.point) : direction;
           const side = triangle.normal.dot(view) > 0 ? 1 : 2;
           if (side === 1) front = true;
           else back = true;
-          faceSides.set(triangle.face, (faceSides.get(triangle.face) ?? 0) | side);
+          if (faceSides) faceSides.set(triangle.face, (faceSides.get(triangle.face) ?? 0) | side);
         }
         if (edge.triangles.length !== 1 && !(front && back)) continue;
-        outlineEdges.push(edge);
-        if ([...faceSides.values()].some((sides) => sides === 3)) silhouetteEdges.push(edge);
+        if (needsOutline) outlineEdges.push(edge);
+        if (faceSides && [...faceSides.values()].some((sides) => sides === 3)) silhouetteEdges.push(edge);
       }
-      const outlineSelected = selected?.has(bodyIndex) ?? false;
-      const silhouetteSelected = selectedSilhouettes?.has(bodyIndex) ?? false;
       const batches = [
         { edges: outlineEdges, style: outlineStyle, isSelected: outlineSelected, isSilhouette: false },
         { edges: silhouetteEdges, style: silhouetteStyle, isSelected: silhouetteSelected, isSilhouette: true },
       ];
       for (const { edges, style, isSelected, isSilhouette } of batches) {
         if (!isSelected && style.thickness <= 0) continue;
-        const { positions, distances } = this.chainEdges(body.vertices, edges, visibility);
+        const includeOccluded = this.includeOccluded || isSilhouette;
+        if (!isSilhouette && !includeOccluded) visibility ??= new OutlineVisibility(faces, camera, group);
+        const { positions, distances } = this.chainEdges(body.vertices, edges, isSilhouette ? undefined : visibility);
         if (!positions.length) continue;
         const geometry = new LineSegmentsGeometry().setPositions(positions);
         const buffer = new THREE.InstancedInterleavedBuffer(new Float32Array(distances), 2, 1);
@@ -151,9 +156,9 @@ export class BodyOutlineLines {
           dashed: !isSelected && style.dashSize > 0,
           dashSize: style.dashSize,
           gapSize: style.dashSize,
-          depthTest: this.includeOccluded && !isSelected,
-          depthWrite: this.includeOccluded && !isSelected,
-          transparent: !this.includeOccluded || isSelected,
+          depthTest: includeOccluded && !isSelected,
+          depthWrite: includeOccluded && !isSelected,
+          transparent: !includeOccluded || isSelected,
         };
         const material = isSelected
           ? new LineMaterial(materialOptions)
@@ -166,7 +171,7 @@ export class BodyOutlineLines {
         line.userData.bodyIndex = bodyIndex;
         line.userData.isSelectionHighlight = isSelected;
         if (isSelected) line.layers.set(1);
-        line.renderOrder = this.includeOccluded && !isSelected ? 0 : 2;
+        line.renderOrder = includeOccluded && !isSelected ? 0 : 2;
         line.frustumCulled = false;
         this.lines.push(line);
       }

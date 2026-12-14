@@ -218,7 +218,10 @@ test("silhouettes are contours within one face, not open or shared face boundari
   assert.equal(silhouette.material.uniforms.edgeDepthBias, edgeDepthBias);
   assert.match(silhouette.material.vertexShader, /edgeDepthBias \* linewidth \* unitsPerPixel/);
   assert.equal(silhouette.material.dashSize, 0.5);
-  assert.equal(silhouette.material.depthTest, false);
+  assert.equal(silhouette.material.depthTest, true);
+  assert.equal(silhouette.material.depthWrite, true);
+  assert.equal(silhouette.material.transparent, false);
+  assert.equal(silhouette.renderOrder, 0);
   assert.equal(lines().find((line) => line !== silhouette).geometry.instanceCount, 5);
   outlines.detach();
 
