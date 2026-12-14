@@ -107,6 +107,11 @@ freeOrbitToggle.type = "checkbox";
 freeOrbitToggle.setAttribute("aria-label", "Free orbit controls");
 orbitModeControl.append(freeOrbitToggle, "Free Orbit");
 
+const occludedOutlinesControl = document.createElement("label");
+const occludedOutlinesToggle = document.createElement("input");
+occludedOutlinesToggle.type = "checkbox";
+occludedOutlinesControl.append(occludedOutlinesToggle, "Include occluded outlines");
+
 const lightingControl = document.createElement("label");
 lightingControl.className = "shading-control";
 const shadingSlider = document.createElement("input");
@@ -256,6 +261,7 @@ controls.append(
   opacityControl,
   edgeThicknessControl,
   edgeDashControl,
+  occludedOutlinesControl,
   projectionSelect,
   orbitModeControl,
   lightingControl,
@@ -659,6 +665,9 @@ projectionSelect.addEventListener("change", () => {
 freeOrbitToggle.addEventListener("change", () => {
   const mode: OrbitMode = freeOrbitToggle.checked ? "free" : "constrained";
   renderer.setOrbitMode(mode);
+});
+occludedOutlinesToggle.addEventListener("change", () => {
+  renderer.setIncludeOccludedOutlines(occludedOutlinesToggle.checked);
 });
 bindAppearanceInput(shadingSlider, () => {
   const intensity = Number(shadingSlider.value);

@@ -8,11 +8,11 @@ import {
   type EdgeDepthBiasUniform,
 } from "./edge-depth-bias.ts";
 import type { BodyOutlineStyle } from "./body-silhouette.ts";
+import { OutlineVisibility, type OutlineTriangle } from "./outline-visibility.ts";
 
-interface Triangle {
+interface Triangle extends OutlineTriangle {
   normal: THREE.Vector3;
   point: THREE.Vector3;
-  face: THREE.Mesh;
 }
 
 interface Edge {
@@ -33,10 +33,17 @@ export class BodyOutlineLines {
   private lines: LineSegments2[] = [];
   private meshKey = "";
   private viewKey = "";
+  private includeOccluded = false;
   private edgeDepthBias: EdgeDepthBiasUniform = { value: DEFAULT_OUTLINE_DEPTH_BIAS };
 
   setEdgeDepthBias(edgeDepthBias: EdgeDepthBiasUniform): void {
     this.edgeDepthBias = edgeDepthBias;
+  }
+
+  setIncludeOccluded(include: boolean): void {
+    if (this.includeOccluded === include) return;
+    this.includeOccluded = include;
+    this.viewKey = "";
   }
 
   setGroup(group: THREE.Group): void {
@@ -67,15 +74,24 @@ export class BodyOutlineLines {
     }
     const faces: THREE.Mesh[] = [];
     group.traverse((object) => {
-      if (object instanceof THREE.Mesh && !object.userData.isEdgeLine &&
-          active.has(object.userData.bodyIndex)) faces.push(object);
+      if (!(object instanceof THREE.Mesh) || object.userData.isEdgeLine ||
+          hidden?.has(object.userData.bodyIndex)) return;
+      for (let parent: THREE.Object3D | null = object; parent && parent !== group; parent = parent.parent) {
+        if (!parent.visible) return;
+      }
+      faces.push(object);
     });
     const inverse = group.matrixWorld.clone().invert();
-    const meshKey = JSON.stringify(faces.map((face) => [
-      face.uuid, face.visible, new THREE.Matrix4().multiplyMatrices(inverse, face.matrixWorld).elements,
-    ]));
+    const meshKey = JSON.stringify([faces.map((face) => {
+      const position = face.geometry.getAttribute("position");
+      return [
+        face.uuid, face.userData.bodyIndex, face.geometry.uuid,
+        position instanceof THREE.InterleavedBufferAttribute ? position.data.version : position?.version,
+        face.geometry.getIndex()?.version, new THREE.Matrix4().multiplyMatrices(inverse, face.matrixWorld).elements,
+      ];
+    }), [...active]]);
     if (meshKey !== this.meshKey) {
-      this.bodies = this.buildBodies(faces, inverse);
+      this.bodies = this.buildBodies(faces.filter((face) => active.has(face.userData.bodyIndex)), inverse);
       this.meshKey = meshKey;
       this.viewKey = "";
     }
@@ -83,7 +99,7 @@ export class BodyOutlineLines {
     const viewKey = JSON.stringify([
       camera.matrixWorld.elements, camera.projectionMatrix.elements, group.matrixWorld.elements,
       width, height, [...styles], [...silhouetteStyles], [...(selected ?? [])],
-      [...(selectedSilhouettes ?? [])], [...(hidden ?? [])],
+      [...(selectedSilhouettes ?? [])], [...(hidden ?? [])], [...active],
     ]);
     if (viewKey === this.viewKey) return;
     this.clearLines();
@@ -92,6 +108,7 @@ export class BodyOutlineLines {
     const eye = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld).applyMatrix4(inverse);
     const direction = new THREE.Vector3(0, 0, 1)
       .transformDirection(camera.matrixWorld).transformDirection(inverse);
+    const visibility = this.includeOccluded ? undefined : new OutlineVisibility(faces, camera, group);
 
     for (const [bodyIndex, body] of this.bodies) {
       const outlineStyle = styles.get(bodyIndex);
@@ -122,7 +139,7 @@ export class BodyOutlineLines {
       ];
       for (const { edges, style, isSelected, isSilhouette } of batches) {
         if (!isSelected && style.thickness <= 0) continue;
-        const { positions, distances } = this.chainEdges(body.vertices, edges);
+        const { positions, distances } = this.chainEdges(body.vertices, edges, visibility);
         if (!positions.length) continue;
         const geometry = new LineSegmentsGeometry().setPositions(positions);
         const buffer = new THREE.InstancedInterleavedBuffer(new Float32Array(distances), 2, 1);
@@ -134,9 +151,9 @@ export class BodyOutlineLines {
           dashed: !isSelected && style.dashSize > 0,
           dashSize: style.dashSize,
           gapSize: style.dashSize,
-          depthTest: !isSelected,
-          depthWrite: !isSelected,
-          transparent: isSelected,
+          depthTest: this.includeOccluded && !isSelected,
+          depthWrite: this.includeOccluded && !isSelected,
+          transparent: !this.includeOccluded || isSelected,
         };
         const material = isSelected
           ? new LineMaterial(materialOptions)
@@ -149,7 +166,7 @@ export class BodyOutlineLines {
         line.userData.bodyIndex = bodyIndex;
         line.userData.isSelectionHighlight = isSelected;
         if (isSelected) line.layers.set(1);
-        line.renderOrder = isSelected ? 2 : 0;
+        line.renderOrder = this.includeOccluded && !isSelected ? 0 : 2;
         line.frustumCulled = false;
         this.lines.push(line);
       }
@@ -222,7 +239,7 @@ export class BodyOutlineLines {
         const normal = new THREE.Vector3().subVectors(body.vertices[b], point)
           .cross(new THREE.Vector3().subVectors(body.vertices[c], point));
         if (normal.lengthSq() === 0) continue;
-        const triangle = { point, normal, face };
+        const triangle = { point, normal, face, index: i };
         for (const [u, v] of [[a, b], [b, c], [c, a]]) {
           const key = u < v ? `${u},${v}` : `${v},${u}`;
           let edge = edges.get(key);
@@ -238,7 +255,7 @@ export class BodyOutlineLines {
     return result;
   }
 
-  private chainEdges(vertices: THREE.Vector3[], edges: Edge[]): { positions: number[]; distances: number[] } {
+  private chainEdges(vertices: THREE.Vector3[], edges: Edge[], visibility?: OutlineVisibility): { positions: number[]; distances: number[] } {
     const adjacency = new Map<number, number[]>();
     edges.forEach((edge, index) => {
       for (const vertex of [edge.a, edge.b]) {
@@ -260,9 +277,13 @@ export class BodyOutlineLines {
         const next = edge.a === vertex ? edge.b : edge.a;
         const a = vertices[vertex];
         const b = vertices[next];
-        positions.push(a.x, a.y, a.z, b.x, b.y, b.z);
         const end = distance + a.distanceTo(b);
-        distances.push(distance, end);
+        for (const [startFraction, endFraction] of visibility?.visibleIntervals(a, b, edge.triangles) ?? [[0, 1]]) {
+          const start = a.clone().lerp(b, startFraction);
+          const finish = a.clone().lerp(b, endFraction);
+          positions.push(start.x, start.y, start.z, finish.x, finish.y, finish.z);
+          distances.push(distance + (end - distance) * startFraction, distance + (end - distance) * endFraction);
+        }
         distance = end;
         vertex = next;
         const incident = adjacency.get(vertex)!;
