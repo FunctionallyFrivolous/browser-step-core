@@ -139,7 +139,8 @@ export class BodyOutlineLines {
       ];
       for (const { edges, style, isSelected, isSilhouette } of batches) {
         if (!isSelected && style.thickness <= 0) continue;
-        const { positions, distances } = this.chainEdges(body.vertices, edges, visibility);
+        const includeOccluded = this.includeOccluded || isSilhouette;
+        const { positions, distances } = this.chainEdges(body.vertices, edges, isSilhouette ? undefined : visibility);
         if (!positions.length) continue;
         const geometry = new LineSegmentsGeometry().setPositions(positions);
         const buffer = new THREE.InstancedInterleavedBuffer(new Float32Array(distances), 2, 1);
@@ -151,9 +152,9 @@ export class BodyOutlineLines {
           dashed: !isSelected && style.dashSize > 0,
           dashSize: style.dashSize,
           gapSize: style.dashSize,
-          depthTest: this.includeOccluded && !isSelected,
-          depthWrite: this.includeOccluded && !isSelected,
-          transparent: !this.includeOccluded || isSelected,
+          depthTest: includeOccluded && !isSelected,
+          depthWrite: includeOccluded && !isSelected,
+          transparent: !includeOccluded || isSelected,
         };
         const material = isSelected
           ? new LineMaterial(materialOptions)
@@ -166,7 +167,7 @@ export class BodyOutlineLines {
         line.userData.bodyIndex = bodyIndex;
         line.userData.isSelectionHighlight = isSelected;
         if (isSelected) line.layers.set(1);
-        line.renderOrder = this.includeOccluded && !isSelected ? 0 : 2;
+        line.renderOrder = includeOccluded && !isSelected ? 0 : 2;
         line.frustumCulled = false;
         this.lines.push(line);
       }

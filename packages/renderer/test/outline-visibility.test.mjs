@@ -223,7 +223,7 @@ test("maps perspective visibility transitions back to model-space distances", ()
   assert.ok(Math.abs(intervals[1][0] - 0.5) < 1e-5);
 });
 
-test("selected silhouettes exclude occluded portions", () => {
+test("selected silhouettes include occluded portions regardless of the outline toggle", () => {
   const { group, camera } = setup();
   const style = { color: 0, thickness: 0, dashSize: 0 };
   group.userData.bodyOutlines = new Map([[1, style], [2, style]]);
@@ -242,9 +242,9 @@ test("selected silhouettes exclude occluded portions", () => {
   outlines.update(camera, 100, 100);
   outlines.attach();
   const line = group.children.find((child) => child.userData.isBodySilhouette);
-  assert.equal(line.geometry.instanceCount, 2);
+  assert.equal(line.geometry.instanceCount, 1);
   const positions = line.geometry.attributes.instanceStart.data.array;
-  close([[positions[0], positions[3]], [positions[6], positions[9]]], [[-2, -0.5], [0.5, 2]]);
+  close([[positions[0], positions[3]]], [[-2, 2]]);
   outlines.detach();
   outlines.setIncludeOccluded(true);
   outlines.update(camera, 100, 100);
@@ -256,7 +256,67 @@ test("selected silhouettes exclude occluded portions", () => {
   outlines.setIncludeOccluded(false);
   outlines.update(camera, 100, 100);
   outlines.attach();
-  assert.equal(group.children.find((child) => child.userData.isBodySilhouette).geometry.instanceCount, 2);
+  assert.equal(group.children.find((child) => child.userData.isBodySilhouette).geometry.instanceCount, 1);
+  outlines.dispose();
+});
+
+test("the outline toggle does not change silhouette edges", () => {
+  const { group, camera } = setup();
+  const style = { color: 0, thickness: 1, dashSize: 0 };
+  group.userData.bodyOutlines = new Map([[1, style], [2, style]]);
+  group.userData.bodySilhouettes = new Map([[1, style], [2, style]]);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute([
+    -2, 0, 0, 2, 0, 0, 0, -2, 1,
+    2, 0, 0, -2, 0, 0, 0, -2, -1,
+  ], 3));
+  const face = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial());
+  face.userData.bodyIndex = 1;
+  group.add(face, rectangle(-0.5, 0.5, 2));
+  const outlines = new BodyOutlineLines();
+  outlines.setGroup(group);
+  const inspect = (includeOccluded) => {
+    outlines.setIncludeOccluded(includeOccluded);
+    outlines.update(camera, 100, 100);
+    outlines.attach();
+    const silhouette = group.children.find((child) => child.userData.isBodySilhouette);
+    const outline = group.children.find((child) => child.userData.isBodyOutline && !child.userData.isBodySilhouette);
+    const segmentsAtCenter = (line) => {
+      const positions = line.geometry.attributes.instanceStart.data.array;
+      return Array.from({ length: line.geometry.instanceCount }, (_, i) => [
+        positions[i * 6], positions[i * 6 + 3],
+      ]).filter((_, i) => Math.abs(positions[i * 6 + 1]) < 1e-6 && Math.abs(positions[i * 6 + 4]) < 1e-6);
+    };
+    const result = {
+      silhouetteSegments: segmentsAtCenter(silhouette),
+      silhouetteDepthTest: silhouette.material.depthTest,
+      silhouetteDepthWrite: silhouette.material.depthWrite,
+      silhouetteRenderOrder: silhouette.renderOrder,
+      outlineSegments: segmentsAtCenter(outline),
+      outlineDepthTest: outline.material.depthTest,
+      outlineDepthWrite: outline.material.depthWrite,
+      outlineRenderOrder: outline.renderOrder,
+    };
+    outlines.detach();
+    return result;
+  };
+  const excluded = inspect(false);
+  const included = inspect(true);
+  assert.deepEqual(excluded.silhouetteSegments, [[-2, 2]]);
+  assert.equal(excluded.silhouetteDepthTest, true);
+  assert.equal(excluded.silhouetteDepthWrite, true);
+  assert.equal(excluded.silhouetteRenderOrder, 0);
+  assert.deepEqual(included.silhouetteSegments, excluded.silhouetteSegments);
+  assert.equal(included.silhouetteDepthTest, excluded.silhouetteDepthTest);
+  assert.equal(included.silhouetteDepthWrite, excluded.silhouetteDepthWrite);
+  assert.equal(included.silhouetteRenderOrder, excluded.silhouetteRenderOrder);
+  assert.notDeepEqual(excluded.outlineSegments, included.outlineSegments);
+  assert.equal(excluded.outlineDepthTest, false);
+  assert.equal(excluded.outlineDepthWrite, false);
+  assert.equal(excluded.outlineRenderOrder, 2);
+  assert.equal(included.outlineDepthTest, true);
+  assert.equal(included.outlineDepthWrite, true);
+  assert.equal(included.outlineRenderOrder, 0);
   outlines.dispose();
 });
 
