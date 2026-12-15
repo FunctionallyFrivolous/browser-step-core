@@ -56,6 +56,11 @@ const transparentBackgroundToggle = document.createElement("input");
 transparentBackgroundToggle.type = "checkbox";
 transparentBackgroundControl.append(transparentBackgroundToggle, "Transparent PNG background");
 
+const squarePngControl = document.createElement("label");
+const squarePngToggle = document.createElement("input");
+squarePngToggle.type = "checkbox";
+squarePngControl.append(squarePngToggle, "Square PNG");
+
 const exportPngButton = document.createElement("button");
 exportPngButton.type = "button";
 exportPngButton.textContent = "Export PNG";
@@ -267,6 +272,7 @@ controls.append(
   lightingControl,
   fitButton,
   transparentBackgroundControl,
+  squarePngControl,
   exportPngButton,
   snapViewButton,
   saveViewButton,
@@ -648,7 +654,7 @@ exportPngButton.addEventListener("click", () => {
   try {
     const link = document.createElement("a");
     link.download = "step-view.png";
-    link.href = renderer.exportPng(transparentBackgroundToggle.checked);
+    link.href = renderer.exportPng(transparentBackgroundToggle.checked, squarePngToggle.checked);
     link.click();
   } catch (error) {
     status.textContent = error instanceof Error ? error.message : "The PNG could not be exported.";

@@ -45,8 +45,10 @@ background, body visibility, and projection changes. Color picker and slider
 adjustments are recorded once when completed. Loading another model clears the history.
 Use **Export PNG** to download the current view. Select **Transparent PNG
 background** to export without the background while preserving face opacity.
-Exports preserve the viewport aspect ratio and target 4096 pixels on the longer
-edge, subject to the graphics device's maximum supported size.
+Select **Square PNG** to crop the export to the largest centered square in the
+viewport. Exports otherwise preserve the viewport aspect ratio, and target 4096
+pixels on the longer edge before cropping, subject to the graphics device's
+maximum supported size.
 To limit memory use, outline and selection masks are generated at up to 1024
 pixels on the longer edge; very fine outline details may appear less precise.
 

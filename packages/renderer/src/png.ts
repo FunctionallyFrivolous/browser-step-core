@@ -16,6 +16,7 @@ export function capturePng(
   render: (transparent: boolean, lineScale: number) => void,
   resize: (width: number, height: number, exporting: boolean) => void,
   transparent: boolean,
+  square = false,
 ): string {
   const background = scene.background;
   const clearColor = renderer.getClearColor(new THREE.Color()).clone();
@@ -41,7 +42,18 @@ export function capturePng(
       renderer.setClearColor(0x000000, 0);
     }
     render(transparent, exportPixelRatio / pixelRatio);
-    const png = renderer.domElement.toDataURL("image/png");
+    let canvas = renderer.domElement;
+    if (square) {
+      const side = Math.min(canvas.width, canvas.height);
+      const cropped = canvas.ownerDocument.createElement("canvas");
+      cropped.width = side;
+      cropped.height = side;
+      const context = cropped.getContext("2d");
+      if (!context) throw new Error("The PNG could not be exported.");
+      context.drawImage(canvas, (canvas.width - side) / 2, (canvas.height - side) / 2, side, side, 0, 0, side, side);
+      canvas = cropped;
+    }
+    const png = canvas.toDataURL("image/png");
     if (png === "data:,") throw new Error("The PNG could not be encoded.");
     return png;
   } finally {

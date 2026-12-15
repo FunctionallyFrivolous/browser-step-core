@@ -1640,7 +1640,7 @@ export function createStepRenderer(
   setEdgeDepthBias(bias: number): void;
   setOutlineDepthBias(bias: number): void;
   setShowSmoothEdges(showSmoothEdges: boolean): void;
-  exportPng(transparent: boolean): string;
+  exportPng(transparent: boolean, square?: boolean): string;
   dispose(): void;
 } {
   const scene = new THREE.Scene();
@@ -2094,7 +2094,7 @@ export function createStepRenderer(
       silhouettePass.setEdgeDepthBias(outlineDepthBias);
     },
     setShowSmoothEdges,
-    exportPng: (transparent) => capturePng(renderer, scene, render, resizeRenderBuffers, transparent),
+    exportPng: (transparent, square) => capturePng(renderer, scene, render, resizeRenderBuffers, transparent, square),
     dispose() {
       window.cancelAnimationFrame(animationFrame);
       resizeObserver.disconnect();

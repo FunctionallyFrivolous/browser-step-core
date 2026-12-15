@@ -81,6 +81,63 @@ test("export resolution depends on aspect ratio, not viewport size or device pix
   }
 });
 
+test("square exports crop the centered viewport without changing the rendered view", () => {
+  for (const [width, height, limit, transparent, expected] of [
+    [800, 600, 8192, false, [512, 0, 3072]],
+    [600, 800, 8192, true, [0, 512, 3072]],
+    [600, 600, 8192, false, [0, 0, 4096]],
+    [801, 600, 801, true, [100.5, 0, 600]],
+  ]) {
+    const renderer = createRenderer(width, height, 1.5, limit);
+    const source = renderer.domElement;
+    Object.defineProperties(source, {
+      width: { get: () => Math.floor(renderer.getSize(new THREE.Vector2()).x * renderer.getPixelRatio()) },
+      height: { get: () => Math.floor(renderer.getSize(new THREE.Vector2()).y * renderer.getPixelRatio()) },
+    });
+    const calls = [];
+    const cropped = {
+      getContext: (type) => {
+        assert.equal(type, "2d");
+        return { drawImage: (...args) => calls.push(args) };
+      },
+      toDataURL: (type) => {
+        assert.equal(type, "image/png");
+        return "data:image/png;base64,square";
+      },
+    };
+    source.ownerDocument = { createElement: (type) => {
+      assert.equal(type, "canvas");
+      return cropped;
+    } };
+    const draws = [];
+    assert.equal(capturePng(renderer, new THREE.Scene(), (pass) => draws.push(pass), () => {}, transparent, true),
+      "data:image/png;base64,square");
+    const [x, y, side] = expected;
+    assert.deepEqual([cropped.width, cropped.height], [side, side]);
+    assert.deepEqual(calls, [[source, x, y, side, side, 0, 0, side, side]]);
+    assert.deepEqual(draws, [transparent, false]);
+    assert.deepEqual(renderer.getSize(new THREE.Vector2()).toArray(), [width, height]);
+    assert.equal(renderer.getPixelRatio(), 1.5);
+  }
+});
+
+test("restores the view when a square crop cannot be created", () => {
+  const renderer = createRenderer(800, 600, 1.5);
+  renderer.domElement.width = 4096;
+  renderer.domElement.height = 3072;
+  renderer.domElement.ownerDocument = { createElement: () => ({ getContext: () => null }) };
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x123456);
+  const background = scene.background;
+  const draws = [];
+  assert.throws(() => capturePng(renderer, scene, (pass) => draws.push(pass), () => {}, true, true),
+    /could not be exported/);
+  assert.equal(scene.background, background);
+  assert.equal(renderer.getClearAlpha(), 0.7);
+  assert.equal(renderer.getPixelRatio(), 1.5);
+  assert.deepEqual(draws, [true, false]);
+});
+
 test("bounds export outline targets without changing smaller targets", () => {
   for (const [width, height, scale] of [
     [4096, 3072, 0.25], [2048, 4096, 0.25], [1024, 512, 1], [800, 600, 1],
