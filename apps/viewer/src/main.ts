@@ -115,6 +115,7 @@ orbitModeControl.append(freeOrbitToggle, "Free Orbit");
 const occludedOutlinesControl = document.createElement("label");
 const occludedOutlinesToggle = document.createElement("input");
 occludedOutlinesToggle.type = "checkbox";
+occludedOutlinesToggle.checked = true;
 occludedOutlinesControl.append(occludedOutlinesToggle, "Include occluded outlines");
 
 const lightingControl = document.createElement("label");
