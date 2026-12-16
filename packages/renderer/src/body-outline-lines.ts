@@ -33,7 +33,7 @@ export class BodyOutlineLines {
   private lines: LineSegments2[] = [];
   private meshKey = "";
   private viewKey = "";
-  private includeOccluded = false;
+  private includeOccluded = true;
   private edgeDepthBias: EdgeDepthBiasUniform = { value: DEFAULT_OUTLINE_DEPTH_BIAS };
 
   setEdgeDepthBias(edgeDepthBias: EdgeDepthBiasUniform): void {
