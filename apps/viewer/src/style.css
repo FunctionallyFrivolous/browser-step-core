@@ -82,6 +82,7 @@ label {
   display: grid;
   grid-template-columns: auto auto;
   gap: 4px;
+  pointer-events: none;
 }
 
 .selection-overlay-scopes {
@@ -115,6 +116,7 @@ label {
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.2);
   cursor: pointer;
+  pointer-events: auto;
 }
 
 .selection-overlay-button[data-active="true"],
