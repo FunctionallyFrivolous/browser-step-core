@@ -206,6 +206,7 @@ test("silhouettes are contours within one face, not open or shared face boundari
   const outlines = new BodyOutlineLines();
   const edgeDepthBias = { value: 1.25 };
   outlines.setEdgeDepthBias(edgeDepthBias);
+  outlines.setIncludeOccluded(false);
   outlines.setGroup(group);
   const lines = () => group.children.filter((child) => child.userData.isBodyOutline);
 
@@ -280,6 +281,7 @@ test("overlapping outline and silhouette segments remain separate even with iden
   const camera = new THREE.OrthographicCamera(-4, 4, 4, -4, 0.1, 100);
   camera.position.z = 10;
   const outlines = new BodyOutlineLines();
+  outlines.setIncludeOccluded(false);
   outlines.setGroup(group);
   outlines.update(camera, 100, 100);
   outlines.attach();
