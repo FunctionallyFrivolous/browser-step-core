@@ -320,6 +320,52 @@ test("the outline toggle does not change silhouette edges", () => {
   outlines.dispose();
 });
 
+for (const perspective of [false, true]) {
+  test(`included outlines preserve full-width visible contours with ${perspective ? "perspective" : "orthographic"} projection`, () => {
+    const { group, camera } = setup(perspective);
+    const style = { color: 0x123456, thickness: 4, dashSize: 0.25 };
+    group.userData.bodyOutlines = new Map([[1, style]]);
+    group.userData.bodySilhouettes = new Map([[1, { ...style, thickness: 0 }]]);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute([
+      -2, 0, 0, 2, 0, 0, 0, -2, 0,
+    ], 3));
+    const face = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial());
+    face.userData.bodyIndex = 1;
+    group.add(face, rectangle(-0.5, 0.5, 2));
+    const outlines = new BodyOutlineLines();
+    outlines.setGroup(group);
+    const inspect = (include) => {
+      outlines.setIncludeOccluded(include);
+      outlines.update(camera, 100, 100);
+      outlines.attach();
+      const lines = group.children.filter((child) => child.userData.isBodyOutline && child.userData.bodyIndex === 1);
+      const result = lines.map((line) => ({
+        positions: Array.from(line.geometry.attributes.instanceStart.data.array),
+        distances: Array.from(line.geometry.attributes.instanceDistanceStart.data.array),
+        depthTest: line.material.depthTest,
+        depthWrite: line.material.depthWrite,
+        renderOrder: line.renderOrder,
+        color: line.material.color.getHex(),
+        width: line.material.linewidth,
+        dashSize: line.material.dashSize,
+      }));
+      outlines.detach();
+      return result;
+    };
+    const excluded = inspect(false);
+    const included = inspect(true);
+    assert.equal(excluded.length, 1);
+    assert.equal(included.length, 2);
+    assert.deepEqual(included[1], excluded[0]);
+    assert.deepEqual([included[1].depthTest, included[1].depthWrite, included[1].renderOrder], [false, false, 2]);
+    assert.deepEqual([included[0].depthTest, included[0].depthWrite, included[0].renderOrder], [true, true, 0]);
+    assert.deepEqual([included[1].color, included[1].width, included[1].dashSize], [0x123456, 4, 0.25]);
+    assert.notDeepEqual(included[0].positions, included[1].positions);
+    outlines.dispose();
+  });
+}
+
 test("hidden outlines skip occlusion checks unless outline selection needs them", () => {
   const { group, camera } = setup();
   const geometry = new THREE.BufferGeometry();
