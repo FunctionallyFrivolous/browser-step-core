@@ -18,6 +18,7 @@ import { defaultSample, sampleModels } from "@browser-step/samples";
 import { AppearanceEdit, updateEdgeStyleControls, updateFaceStyleControls } from "./selection-style";
 import { getContourStyleTargets, getEdgeGroup, getEdgeGroupBodies } from "./edge-groups";
 import { InputHistory, snapshotCommand } from "./history";
+import { createSelectionOverlay, type EdgeGroup } from "./selection-overlay";
 
 const app = document.querySelector<HTMLDivElement>("#app");
 
@@ -84,7 +85,10 @@ revertViewButton.disabled = true;
 
 const hideBodiesButton = document.createElement("button");
 hideBodiesButton.type = "button";
-hideBodiesButton.textContent = "Hide Bodies";
+const hideBodiesIcon = document.createElement("img");
+hideBodiesIcon.src = new URL("./icons/iconL_hideBody.png", import.meta.url).href;
+hideBodiesIcon.alt = "";
+hideBodiesButton.append(hideBodiesIcon);
 hideBodiesButton.disabled = true;
 
 const undoButton = document.createElement("button");
@@ -197,22 +201,6 @@ edgeDashValue.value = "Solid";
 edgeDashValue.textContent = edgeDashValue.value;
 edgeDashControl.append("Edge Dash", edgeDashSlider, edgeDashValue);
 
-const edgeGroupSelect = document.createElement("select");
-edgeGroupSelect.setAttribute("aria-label", "Select edge group");
-for (const [value, label] of [
-  ["", "Select edge group…"],
-  ["hard", "Hard edges"],
-  ["soft", "Soft edges"],
-  ["outline", "Outlines"],
-  ["silhouette", "Silhouette Edges"],
-]) {
-  const option = document.createElement("option");
-  option.value = value;
-  option.textContent = label;
-  edgeGroupSelect.append(option);
-}
-edgeGroupSelect.disabled = true;
-
 const status = document.createElement("p");
 status.className = "status";
 status.setAttribute("aria-live", "polite");
@@ -223,30 +211,13 @@ selectionStatus.className = "status";
 selectionStatus.setAttribute("aria-live", "polite");
 selectionStatus.textContent = "0 faces selected";
 
-const selectionScopeControl = document.createElement("fieldset");
-const selectionScopeLegend = document.createElement("legend");
-selectionScopeLegend.textContent = "Selection Scope";
-selectionScopeControl.append(selectionScopeLegend);
-for (const scope of ["object", "face", "edge"] as const) {
-  const label = document.createElement("label");
-  const input = document.createElement("input");
-  input.type = "radio";
-  input.name = "selection-scope";
-  input.value = scope;
-  input.checked = scope === "object";
-  input.setAttribute("aria-label", scope === "object" ? "Body" : scope === "face" ? "Face" : "Edge");
-  label.append(input, scope === "object" ? "Body" : scope === "face" ? "Face" : "Edge");
-  selectionScopeControl.append(label);
-}
-const tangentLabel = document.createElement("label");
-const tangentToggle = document.createElement("input");
-tangentToggle.type = "checkbox";
-tangentToggle.disabled = true;
-tangentLabel.append(tangentToggle, "Tangent");
-selectionScopeControl.append(tangentLabel);
-
 const viewport = document.createElement("div");
 viewport.className = "viewport";
+const selectionOverlay = createSelectionOverlay(document, changeSelectionScope, (group) => {
+  if (selectedEdgeGroup === group) clearSelection();
+  else selectEdgeGroup(group);
+}, hideBodiesButton);
+viewport.append(selectionOverlay.element);
 
 const viewer = document.createElement("section");
 viewer.className = "viewer";
@@ -259,8 +230,6 @@ controls.append(
   sampleSelect,
   undoButton,
   redoButton,
-  selectionScopeControl,
-  hideBodiesButton,
   faceColorControl,
   edgeColorControl,
   backgroundColorControl,
@@ -278,7 +247,6 @@ controls.append(
   snapViewButton,
   saveViewButton,
   revertViewButton,
-  edgeGroupSelect,
 );
 
 app.append(viewer, controls);
@@ -292,7 +260,7 @@ let hasInitialSavedView = false;
 let selectionScope: SelectionScope = "object";
 const selectedEdgeIndices = new Set<number>();
 let selectedOutlineIndices: number[] = [];
-let selectedEdgeGroup: "hard" | "soft" | "outline" | "silhouette" | undefined;
+let selectedEdgeGroup: EdgeGroup | undefined;
 let globalEdgeDashSize = 0;
 let bodyFaces = new Map<number, number[]>();
 let hiddenBodies = new Set<number>();
@@ -317,9 +285,9 @@ const renderer = createStepRenderer(viewport, (faceIndex, bodyIndex, edgeIndex) 
       if (selectedEdgeGroup === "outline" || selectedEdgeGroup === "silhouette") clearSelection();
       else if (selectedEdgeGroup) {
         selectedEdgeGroup = undefined;
-        edgeGroupSelect.value = "";
+        selectionOverlay.setGroup(undefined);
       }
-      const edges = tangentToggle.checked ? session.getTangentEdges(edgeIndex) : [edgeIndex];
+      const edges = selectionOverlay.tangent ? session.getTangentEdges(edgeIndex) : [edgeIndex];
       const shouldDeselect = edges.every((index) => selectedEdgeIndices.has(index));
       for (const index of edges) {
         if (shouldDeselect) selectedEdgeIndices.delete(index);
@@ -332,6 +300,7 @@ const renderer = createStepRenderer(viewport, (faceIndex, bodyIndex, edgeIndex) 
     return;
   }
 
+  if (selectedEdgeGroup === "outline" || selectedEdgeGroup === "silhouette") clearSelection();
   if (faceIndex === undefined) {
     clearSelection();
   } else if (selectionScope === "object") {
@@ -340,7 +309,7 @@ const renderer = createStepRenderer(viewport, (faceIndex, bodyIndex, edgeIndex) 
     selection.toggleAll(faces);
     if (!shouldDeselect) updateSelectedFaceControls(faceIndex);
   } else {
-    const faces = tangentToggle.checked ? session.getTangentFaces(faceIndex) : [faceIndex];
+    const faces = selectionOverlay.tangent ? session.getTangentFaces(faceIndex) : [faceIndex];
     const shouldDeselect = faces.every((index) => selection.selectedFaces.includes(index));
     selection.toggleAll(faces);
     if (!shouldDeselect) updateSelectedFaceControls(faceIndex);
@@ -540,7 +509,7 @@ function updateSelectionStatus(): void {
 
 function clearSelection(): void {
   selectedEdgeGroup = undefined;
-  edgeGroupSelect.value = "";
+  selectionOverlay.setGroup(undefined);
   selectedOutlineIndices = [];
   renderer.setSelectedOutlines([]);
   renderer.setSelectedOutlines([], true);
@@ -592,7 +561,9 @@ function getSelectedBodyIndices(): number[] {
 function updateBodyVisibilityControl(): void {
   const selectedBodies = getSelectedBodyIndices();
   const showAllBodies = selectedBodies.length === 0 && hiddenBodies.size > 0;
-  hideBodiesButton.textContent = showAllBodies ? "Show All Bodies" : "Hide Bodies";
+  const action = selectedBodies.length === 0 ? "Show All Bodies" : "Hide Body";
+  hideBodiesButton.title = action;
+  hideBodiesButton.setAttribute("aria-label", action);
   hideBodiesButton.disabled = selectedBodies.length === 0 && !showAllBodies;
 }
 
@@ -624,19 +595,15 @@ hideBodiesButton.addEventListener("click", () => recordVisibility(() => {
   updateBodyVisibilityControl();
 }));
 
-selectionScopeControl.addEventListener("change", (event) => {
-  const input = event.target;
-  if (!(input instanceof HTMLInputElement) || input.name !== "selection-scope" || !input.checked) return;
+function changeSelectionScope(scope: SelectionScope): void {
   if (selectedEdgeGroup === "outline" || selectedEdgeGroup === "silhouette") clearSelection();
   else if (selectedEdgeGroup) {
     selectedEdgeGroup = undefined;
-    edgeGroupSelect.value = "";
+    selectionOverlay.setGroup(undefined);
   }
   const previousScope = selectionScope;
-  selectionScope = input.value === "object"
-    ? "object"
-    : input.value === "edge" ? "edge" : "face";
-  tangentToggle.disabled = selectionScope === "object";
+  selectionScope = scope;
+  selectionOverlay.setScope(scope);
   if (previousScope === "face" && selectionScope === "edge") {
     let firstAddedEdge: number | undefined;
     for (const edgeIndex of renderer.getEdgeIndicesForFaces(selection.selectedFaces)) {
@@ -648,7 +615,7 @@ selectionScopeControl.addEventListener("change", (event) => {
   }
   renderer.setSelectionScope(selectionScope);
   updateSelectionStatus();
-});
+}
 
 fitButton.addEventListener("click", renderer.fitToView);
 exportPngButton.addEventListener("click", () => {
@@ -736,19 +703,14 @@ bindAppearanceInput(edgeDashSlider, () => {
   if (!selectedEdgeGroup && faces.length === 0 && edges.length === 0) globalEdgeDashSize = size;
   updateEdgeDashControl();
 });
-function selectEdgeGroup(group: "hard" | "soft" | "outline" | "silhouette"): void {
+function selectEdgeGroup(group: EdgeGroup): void {
   const targetBodies = getEdgeGroupBodies(getVisibleBodyIndices(), getSelectedBodyIndices());
   const targetFaces = targetBodies.flatMap((bodyIndex) => bodyFaces.get(bodyIndex) ?? []);
   const targetEdges = renderer.getEdgeIndicesForFaces(targetFaces);
   setSnapViewMode(false);
   clearSelection();
   selectedEdgeGroup = group;
-  edgeGroupSelect.value = group;
-  selectionScope = "edge";
-  const edgeScopeInput = selectionScopeControl.querySelector<HTMLInputElement>('input[value="edge"]')!;
-  edgeScopeInput.checked = true;
-  tangentToggle.disabled = false;
-  renderer.setSelectionScope(selectionScope);
+  selectionOverlay.setGroup(group);
   if (group === "outline" || group === "silhouette") {
     const targetBodySet = new Set(targetBodies);
     selectedOutlineIndices = renderer.getBodyOutlines().filter((bodyIndex) => targetBodySet.has(bodyIndex));
@@ -765,12 +727,6 @@ function selectEdgeGroup(group: "hard" | "soft" | "outline" | "silhouette"): voi
   renderer.setSelectedEdges([...selectedEdgeIndices]);
   updateSelectionStatus();
 }
-
-edgeGroupSelect.addEventListener("change", () => {
-  const group = edgeGroupSelect.value;
-  if (group === "hard" || group === "soft" || group === "outline" || group === "silhouette") selectEdgeGroup(group);
-  else clearSelection();
-});
 
 fileInput.addEventListener("change", async () => {
   const file = fileInput.files?.[0];
@@ -804,7 +760,7 @@ async function loadModel(name: string, readData: () => Promise<ArrayBuffer>): Pr
     );
     selection.clear();
     selectedEdgeGroup = undefined;
-    edgeGroupSelect.value = "";
+    selectionOverlay.setGroup(undefined);
     selectedOutlineIndices = [];
     selectedEdgeIndices.clear();
     renderer.setSelectedEdges([]);
@@ -819,7 +775,7 @@ async function loadModel(name: string, readData: () => Promise<ArrayBuffer>): Pr
     hiddenBodies = new Set();
     updateBodyVisibilityControl();
     renderer.renderMeshes(meshes, style.state);
-    edgeGroupSelect.disabled = false;
+    selectionOverlay.setModelLoaded(true);
     updateEdgeDashControl();
     syncControlValues();
     fitButton.disabled = false;

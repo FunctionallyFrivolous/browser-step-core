@@ -67,10 +67,74 @@ label {
 }
 
 .viewport {
+  position: relative;
   min-height: 0;
   overflow: hidden;
   border: 1px solid #c1c9d1;
   border-radius: 6px;
+}
+
+.selection-overlay {
+  position: absolute;
+  z-index: 1;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.selection-overlay-scopes {
+  grid-column: 1;
+  grid-row: 1;
+  display: flex;
+  gap: 4px;
+}
+
+.selection-overlay > .selection-overlay-button {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.selection-overlay-options {
+  grid-column: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.selection-overlay [hidden] {
+  display: none;
+}
+
+.selection-overlay-button {
+  width: 42px;
+  height: 42px;
+  padding: 3px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.2);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.selection-overlay-button[data-active="true"],
+.selection-overlay-button[aria-pressed="true"] {
+  border-color: #777;
+  background: rgba(255, 255, 255, 0.65);
+}
+
+.selection-overlay-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.selection-overlay-button img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 
 .viewport canvas {
