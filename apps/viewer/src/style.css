@@ -119,6 +119,7 @@ label {
 
 .selection-overlay-button[data-active="true"],
 .selection-overlay-button[aria-pressed="true"] {
+  border-color: #777;
   background: rgba(255, 255, 255, 0.65);
 }
 
