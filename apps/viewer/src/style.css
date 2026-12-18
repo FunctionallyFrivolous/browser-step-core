@@ -117,6 +117,13 @@ label {
   cursor: pointer;
 }
 
+.selection-overlay-body-action {
+  width: auto;
+  min-width: 42px;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+
 .selection-overlay-button:hover,
 .selection-overlay-button:focus-visible,
 .selection-overlay-button[aria-expanded="true"],

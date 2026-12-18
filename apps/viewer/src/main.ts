@@ -85,7 +85,7 @@ revertViewButton.disabled = true;
 
 const hideBodiesButton = document.createElement("button");
 hideBodiesButton.type = "button";
-hideBodiesButton.textContent = "Hide Bodies";
+hideBodiesButton.textContent = "Hide Body";
 hideBodiesButton.disabled = true;
 
 const undoButton = document.createElement("button");
@@ -213,7 +213,7 @@ viewport.className = "viewport";
 const selectionOverlay = createSelectionOverlay(document, changeSelectionScope, (group) => {
   if (selectedEdgeGroup === group) clearSelection();
   else selectEdgeGroup(group);
-});
+}, hideBodiesButton);
 viewport.append(selectionOverlay.element);
 
 const viewer = document.createElement("section");
@@ -227,7 +227,6 @@ controls.append(
   sampleSelect,
   undoButton,
   redoButton,
-  hideBodiesButton,
   faceColorControl,
   edgeColorControl,
   backgroundColorControl,
@@ -559,7 +558,10 @@ function getSelectedBodyIndices(): number[] {
 function updateBodyVisibilityControl(): void {
   const selectedBodies = getSelectedBodyIndices();
   const showAllBodies = selectedBodies.length === 0 && hiddenBodies.size > 0;
-  hideBodiesButton.textContent = showAllBodies ? "Show All Bodies" : "Hide Bodies";
+  const action = selectedBodies.length === 0 ? "Show All Bodies" : "Hide Body";
+  hideBodiesButton.textContent = showAllBodies ? "Show All Bodies" : "Hide Body";
+  hideBodiesButton.title = action;
+  hideBodiesButton.setAttribute("aria-label", action);
   hideBodiesButton.disabled = selectedBodies.length === 0 && !showAllBodies;
 }
 

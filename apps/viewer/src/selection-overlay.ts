@@ -9,18 +9,19 @@ const scopes: { scope: SelectionScope; label: string; icon: string }[] = [
 ];
 
 const options: { id: EdgeGroup | "tangent"; scope: SelectionScope; label: string; icon: string }[] = [
-  { id: "outline", scope: "object", label: "Outline Select", icon: new URL("./icons/icon_outline.png", import.meta.url).href },
-  { id: "silhouette", scope: "object", label: "Silhouette Edge Group Select", icon: new URL("./icons/icon_silhouetteEdges.png", import.meta.url).href },
   { id: "tangent", scope: "face", label: "Tangent Face Select", icon: new URL("./icons/icon_tangentFaceSelect.png", import.meta.url).href },
   { id: "tangent", scope: "edge", label: "Tangent Edge Select", icon: new URL("./icons/icon_tangentEdgeSelect.png", import.meta.url).href },
   { id: "hard", scope: "edge", label: "Hard Edges Group Select", icon: new URL("./icons/icon_hardEdges.png", import.meta.url).href },
   { id: "soft", scope: "edge", label: "Soft Edges Group Select", icon: new URL("./icons/icon_softEdges.png", import.meta.url).href },
+  { id: "outline", scope: "edge", label: "Outline Select", icon: new URL("./icons/icon_outline.png", import.meta.url).href },
+  { id: "silhouette", scope: "edge", label: "Silhouette Edge Group Select", icon: new URL("./icons/icon_silhouetteEdges.png", import.meta.url).href },
 ];
 
 export function createSelectionOverlay(
   document: Document,
   onScope: (scope: SelectionScope) => void,
   onGroup: (group: EdgeGroup) => void,
+  bodyAction: HTMLButtonElement,
 ) {
   const element = document.createElement("div");
   element.className = "selection-overlay";
@@ -29,6 +30,8 @@ export function createSelectionOverlay(
   scopeOptions.className = "selection-overlay-scopes";
   const additionalOptions = document.createElement("div");
   additionalOptions.className = "selection-overlay-options";
+  bodyAction.classList.add("selection-overlay-body-action");
+  additionalOptions.append(bodyAction);
 
   function button(label: string, icon: string): HTMLButtonElement {
     const result = document.createElement("button");
@@ -78,6 +81,7 @@ export function createSelectionOverlay(
     primary.querySelector("img")!.src = current.icon;
     scopeOptions.hidden = !expanded;
     additionalOptions.hidden = !expanded;
+    bodyAction.hidden = scope !== "object";
     for (const item of scopeButtons) item.control.hidden = item.scope === scope;
     for (const item of optionButtons) {
       item.control.hidden = item.scope !== scope;
