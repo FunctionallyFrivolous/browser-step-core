@@ -3,18 +3,18 @@ import type { SelectionScope } from "@browser-step/renderer";
 export type EdgeGroup = "hard" | "soft" | "outline" | "silhouette";
 
 const scopes: { scope: SelectionScope; label: string; icon: string }[] = [
-  { scope: "object", label: "Body", icon: new URL("./icons/icon_bodySelect.png", import.meta.url).href },
-  { scope: "face", label: "Face", icon: new URL("./icons/icon_faceSelect.png", import.meta.url).href },
-  { scope: "edge", label: "Edge", icon: new URL("./icons/icon_edgeSelect.png", import.meta.url).href },
+  { scope: "object", label: "Body", icon: new URL("./icons/iconL_bodySelect.png", import.meta.url).href },
+  { scope: "face", label: "Face", icon: new URL("./icons/iconL_faceSelect.png", import.meta.url).href },
+  { scope: "edge", label: "Edge", icon: new URL("./icons/iconL_edgeSelect.png", import.meta.url).href },
 ];
 
 const options: { id: EdgeGroup | "tangent"; scope: SelectionScope; label: string; icon: string }[] = [
-  { id: "tangent", scope: "face", label: "Tangent Face Select", icon: new URL("./icons/icon_tangentFaceSelect.png", import.meta.url).href },
-  { id: "tangent", scope: "edge", label: "Tangent Edge Select", icon: new URL("./icons/icon_tangentEdgeSelect.png", import.meta.url).href },
-  { id: "hard", scope: "edge", label: "Hard Edges Group Select", icon: new URL("./icons/icon_hardEdges.png", import.meta.url).href },
-  { id: "soft", scope: "edge", label: "Soft Edges Group Select", icon: new URL("./icons/icon_softEdges.png", import.meta.url).href },
-  { id: "outline", scope: "edge", label: "Outline Select", icon: new URL("./icons/icon_outline.png", import.meta.url).href },
-  { id: "silhouette", scope: "edge", label: "Silhouette Edge Group Select", icon: new URL("./icons/icon_silhouetteEdges.png", import.meta.url).href },
+  { id: "tangent", scope: "face", label: "Tangent Face Select", icon: new URL("./icons/iconL_tangentFaceSelect.png", import.meta.url).href },
+  { id: "tangent", scope: "edge", label: "Tangent Edge Select", icon: new URL("./icons/iconL_tangentEdgeSelect.png", import.meta.url).href },
+  { id: "hard", scope: "edge", label: "Hard Edges Group Select", icon: new URL("./icons/iconL_hardEdges.png", import.meta.url).href },
+  { id: "soft", scope: "edge", label: "Soft Edges Group Select", icon: new URL("./icons/iconL_softEdges.png", import.meta.url).href },
+  { id: "outline", scope: "edge", label: "Outline Select", icon: new URL("./icons/iconL_outline.png", import.meta.url).href },
+  { id: "silhouette", scope: "edge", label: "Silhouette Edge Group Select", icon: new URL("./icons/iconL_silhouetteEdges.png", import.meta.url).href },
 ];
 
 export function createSelectionOverlay(
@@ -31,6 +31,7 @@ export function createSelectionOverlay(
   const additionalOptions = document.createElement("div");
   additionalOptions.className = "selection-overlay-options";
   bodyAction.classList.add("selection-overlay-body-action");
+  bodyAction.classList.add("selection-overlay-button");
   additionalOptions.append(bodyAction);
 
   function button(label: string, icon: string): HTMLButtonElement {

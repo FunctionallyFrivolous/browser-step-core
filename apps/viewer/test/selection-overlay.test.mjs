@@ -37,8 +37,12 @@ test("scope menu starts collapsed and updates primary and available options", ()
   const { primary, scopeOptions, options, bodyAction, find, scopes } = setup();
   assert.equal(primary.attributes["aria-label"], "Body Select");
   assert.equal(primary.attributes["aria-expanded"], "false");
+  assert.match(primary.children[0].src, /iconL_bodySelect\.png$/);
   assert.equal(scopeOptions.hidden, true);
   assert.equal(options.hidden, true);
+  assert.ok([...scopeOptions.children, ...options.children]
+    .filter((button) => button.children.length > 0)
+    .every((button) => /iconL_.*\.png$/.test(button.children[0].src)));
   primary.click();
   assert.equal(primary.attributes["aria-expanded"], "true");
   assert.equal(find("Body Select").hidden, true);

@@ -85,7 +85,12 @@ revertViewButton.disabled = true;
 
 const hideBodiesButton = document.createElement("button");
 hideBodiesButton.type = "button";
-hideBodiesButton.textContent = "Hide Body";
+const hideBodiesIcon = document.createElement("img");
+hideBodiesIcon.src = new URL("./icons/iconL_hideBody.png", import.meta.url).href;
+hideBodiesIcon.alt = "";
+const hideBodiesLabel = document.createElement("span");
+hideBodiesLabel.textContent = "Hide Body";
+hideBodiesButton.append(hideBodiesIcon, hideBodiesLabel);
 hideBodiesButton.disabled = true;
 
 const undoButton = document.createElement("button");
@@ -559,7 +564,7 @@ function updateBodyVisibilityControl(): void {
   const selectedBodies = getSelectedBodyIndices();
   const showAllBodies = selectedBodies.length === 0 && hiddenBodies.size > 0;
   const action = selectedBodies.length === 0 ? "Show All Bodies" : "Hide Body";
-  hideBodiesButton.textContent = showAllBodies ? "Show All Bodies" : "Hide Body";
+  hideBodiesLabel.textContent = showAllBodies ? "Show All Bodies" : "Hide Body";
   hideBodiesButton.title = action;
   hideBodiesButton.setAttribute("aria-label", action);
   hideBodiesButton.disabled = selectedBodies.length === 0 && !showAllBodies;
