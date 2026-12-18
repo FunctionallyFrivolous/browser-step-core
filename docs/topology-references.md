@@ -21,7 +21,7 @@ clear them when replacing the geometry after a successful load. Switching from
 face to edge scope also adds the selected faces' edges to the edge selection,
 where they can be toggled individually. Body selections are stored as their
 constituent faces, so individual faces can be toggled after switching to face
-scope. The optional Tangent checkbox expands a face or edge pick to its
+scope. The optional Tangent selection control expands a face or edge pick to its
 connected tangent chain using the BRep; clicking an entirely selected chain
 deselects it. Tangent selection is unavailable in Body scope. `ModelSession`
 increments a numeric revision after a successful STEP load, but that revision
