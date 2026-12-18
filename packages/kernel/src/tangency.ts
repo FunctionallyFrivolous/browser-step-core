@@ -258,7 +258,7 @@ function buildFaceGraph(
 
 type Endpoint = { index: number; tangent: Vec | undefined };
 
-function edgeTangent(oc: OpenCascadeInstance, edge: TopoDS_Edge, first: boolean): Vec | undefined {
+export function edgeTangent(oc: OpenCascadeInstance, edge: TopoDS_Edge, first: boolean): Vec | undefined {
   if (oc.BRep_Tool.Degenerated(edge)) return undefined;
   let curve: InstanceType<OpenCascadeInstance["BRepAdaptor_Curve"]> | undefined;
   try {

@@ -1,5 +1,5 @@
 import {
-  component, DEFAULT_SMOOTH_EDGE_ANGLE_DEGREES, tangentEdges, tangentFaces,
+  component, DEFAULT_SMOOTH_EDGE_ANGLE_DEGREES, edgeTangent, tangentEdges, tangentFaces,
 } from "./tangency.ts";
 
 export { DEFAULT_SMOOTH_EDGE_ANGLE_DEGREES } from "./tangency.ts";
@@ -36,6 +36,8 @@ export interface TriangleMesh {
 export interface EdgePolyline {
   edgeIndex: number;
   positions: Float32Array;
+  vertexIndices?: [number, number];
+  endpointTangents?: [[number, number, number], [number, number, number]];
 }
 
 export class LibcascadeKernel implements CadKernel {
@@ -226,6 +228,7 @@ export class LibcascadeKernel implements CadKernel {
     const mesher = new oc.BRepMesh_IncrementalMesh(this.shape, 0.1, false, 0.5, true);
     const meshes: TriangleMesh[] = [];
     const edgeMap = new oc.NCollection_IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher();
+    const vertexMap = new oc.NCollection_IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher();
 
     try {
       oc.TopExp.MapShapes(
@@ -279,6 +282,8 @@ export class LibcascadeKernel implements CadKernel {
       try {
         let faceIndex = 0;
         const edgePolylines = new Map<number, Float32Array>();
+        const edgeVertices = new Map<number, [number, number]>();
+        const edgeTangents = new Map<number, [[number, number, number], [number, number, number]]>();
         while (explorer.More()) {
           const current = explorer.Current();
 
@@ -355,6 +360,32 @@ export class LibcascadeKernel implements CadKernel {
                               );
                               if (edgePositions.length > 0) {
                                 edgePolylines.set(edgeIndex, edgePositions);
+                                const first = oc.TopExp.FirstVertex(edge, false);
+                                const last = oc.TopExp.LastVertex(edge, false);
+                                try {
+                                  if (!first.IsNull() && !last.IsNull()) {
+                                    const point = oc.BRep_Tool.Pnt(first);
+                                    try {
+                                      const distance = (offset: number) => Math.hypot(
+                                        edgePositions![offset] - point.X(),
+                                        edgePositions![offset + 1] - point.Y(),
+                                        edgePositions![offset + 2] - point.Z(),
+                                      );
+                                      const vertices: [number, number] = [
+                                        vertexMap.Add(first) - 1, vertexMap.Add(last) - 1,
+                                      ];
+                                      const reversed = distance(0) > distance(edgePositions.length - 3);
+                                      if (reversed) vertices.reverse();
+                                      edgeVertices.set(edgeIndex, vertices);
+                                      const start = edgeTangent(oc, edge, true);
+                                      const end = edgeTangent(oc, edge, false);
+                                      if (start && end) {
+                                        const outwardEnd: [number, number, number] = [-end[0], -end[1], -end[2]];
+                                        edgeTangents.set(edgeIndex, reversed ? [outwardEnd, start] : [start, outwardEnd]);
+                                      }
+                                    } finally { point.delete(); }
+                                  }
+                                } finally { first.delete(); last.delete(); }
                               }
                             } finally {
                               edge.delete();
@@ -396,6 +427,8 @@ export class LibcascadeKernel implements CadKernel {
                       edges: [...edges].map(([edgeIndex, edgePositions]) => ({
                         edgeIndex,
                         positions: edgePositions,
+                        vertexIndices: edgeVertices.get(edgeIndex),
+                        endpointTangents: edgeTangents.get(edgeIndex),
                       })),
                       planarNormal,
                     });
@@ -420,6 +453,7 @@ export class LibcascadeKernel implements CadKernel {
         explorer.delete();
       }
     } finally {
+      vertexMap.delete();
       edgeMap.delete();
       mesher.delete();
     }

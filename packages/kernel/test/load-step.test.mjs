@@ -37,6 +37,19 @@ test("loads a STEP solid and reports body and face counts", async () => {
   }
   assert.equal(edgeFaces.size, 12);
   assert.ok([...edgeFaces.values()].every((faces) => faces.length === 2));
+  const uniqueEdges = new Map(meshes.flatMap((mesh) => mesh.edges.map((edge) => [edge.edgeIndex, edge])));
+  const vertexPositions = new Map();
+  for (const edge of uniqueEdges.values()) {
+    assert.equal(edge.vertexIndices.length, 2);
+    for (const [end, vertex] of edge.vertexIndices.entries()) {
+      const offset = end === 0 ? 0 : edge.positions.length - 3;
+      const position = [...edge.positions.slice(offset, offset + 3)];
+      const previous = vertexPositions.get(vertex);
+      if (previous) assert.deepEqual(position, previous);
+      else vertexPositions.set(vertex, position);
+    }
+  }
+  assert.equal(vertexPositions.size, 8);
 
   await assert.rejects(kernel.loadStep(new Uint8Array([0, 1, 2])));
   assert.equal(kernel.getBodyCount(), 1);

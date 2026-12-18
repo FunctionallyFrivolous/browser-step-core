@@ -12,6 +12,7 @@ import {
 } from "./edge-depth-bias.ts";
 import { BodySilhouettePass, type BodyOutlineStyle } from "./body-silhouette.ts";
 import { BodyOutlineLines } from "./body-outline-lines.ts";
+import { appendEdgeCaps, classifyEdgeCaps, createCappedEdgeGeometry, enableEdgeCaps } from "./edge-caps.ts";
 import { capturePng, pngOutlineScale } from "./png.ts";
 import type { CameraProjection, StyleState, ViewState } from "@browser-step/core";
 
@@ -28,6 +29,8 @@ export interface TriangleMesh {
 export interface EdgePolyline {
   edgeIndex: number;
   positions: Float32Array;
+  vertexIndices?: [number, number];
+  endpointTangents?: [[number, number, number], [number, number, number]];
 }
 
 export type { CameraProjection } from "@browser-step/core";
@@ -66,6 +69,9 @@ interface TopologicalEdge {
   positions: Float32Array;
   faceIndices: number[];
   bodyIndex: number;
+  vertexIndices?: [number, number];
+  endpointTangents?: [[number, number, number], [number, number, number]];
+  caps?: [boolean, boolean];
 }
 
 export function getCameraViewState(
@@ -422,6 +428,8 @@ function getTopologicalEdges(meshes: TriangleMesh[]): Map<number, TopologicalEdg
           positions: edge.positions,
           faceIndices: [mesh.faceIndex],
           bodyIndex: mesh.bodyIndex ?? mesh.faceIndex,
+          vertexIndices: edge.vertexIndices,
+          endpointTangents: edge.endpointTangents,
         });
       }
     }
@@ -506,6 +514,7 @@ export function createGeometryGroup(
   );
   const smoothEdges = findSmoothBoundaryEdges(meshes);
   const topologicalEdges = getTopologicalEdges(meshes);
+  for (const [edge, caps] of classifyEdgeCaps(topologicalEdges.values())) edge.caps = caps;
   const hasTopologicalEdgeGeometry = [...topologicalEdges.values()].some(
     (edge) => edge.positions.length >= 6,
   );
@@ -568,11 +577,13 @@ export function createGeometryGroup(
   if (hasTopologicalEdgeGeometry) {
     for (const edge of topologicalEdges.values()) {
       if (edge.positions.length < 6) continue;
+      const caps: number[] = [];
+      appendEdgeCaps(caps, edge.positions.length / 3, edge.caps ?? [false, false]);
+      const material = createEdgeLineMaterial(clampedEdgeThickness, edgeDepthBias);
+      enableEdgeCaps(material);
       const line = new LineSegments2(
-        new LineSegmentsGeometry().setPositions(
-          createLineSegmentsFromPolyline(edge.positions),
-        ),
-        createEdgeLineMaterial(clampedEdgeThickness, edgeDepthBias),
+        createCappedEdgeGeometry(createLineSegmentsFromPolyline(edge.positions), caps),
+        material,
       );
       line.userData.isEdgeLine = true;
       line.userData.isTopologicalEdgeLine = true;
@@ -1122,6 +1133,7 @@ export function setGeometryGroupEdgeSelection(
     thickness: number;
     edgeIndices: number[];
     positions: number[];
+    caps: number[];
   }>();
   for (const edgeIndex of selectedEdges) {
     const edge = topologicalEdges.get(edgeIndex);
@@ -1135,9 +1147,11 @@ export function setGeometryGroupEdgeSelection(
       thickness,
       edgeIndices: [],
       positions: [],
+      caps: [],
     };
     highlight.edgeIndices.push(edgeIndex);
     highlight.positions.push(...createLineSegmentsFromPolyline(edge.positions));
+    appendEdgeCaps(highlight.caps, edge.positions.length / 3, edge.caps ?? [false, false]);
     highlights.set(key, highlight);
   }
 
@@ -1153,9 +1167,10 @@ export function setGeometryGroupEdgeSelection(
       depthTest: false,
       depthWrite: false,
     });
+    enableEdgeCaps(material);
     material.resolution.set(resolution.width, resolution.height);
     const highlight = new LineSegments2(
-      new LineSegmentsGeometry().setPositions(highlightData.positions),
+      createCappedEdgeGeometry(highlightData.positions, highlightData.caps),
       material,
     );
     highlight.userData.isEdgeLine = true;
