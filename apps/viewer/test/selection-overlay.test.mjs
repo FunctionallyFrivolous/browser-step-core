@@ -37,6 +37,7 @@ test("scope menu starts collapsed and updates primary and available options", ()
   const { primary, scopeOptions, options, bodyAction, find, scopes } = setup();
   assert.equal(primary.attributes["aria-label"], "Body Select");
   assert.equal(primary.attributes["aria-expanded"], "false");
+  assert.equal(primary.attributes["data-active"], "true");
   assert.match(primary.children[0].src, /iconL_bodySelect\.png$/);
   assert.equal(scopeOptions.hidden, true);
   assert.equal(options.hidden, true);
@@ -54,6 +55,7 @@ test("scope menu starts collapsed and updates primary and available options", ()
   find("Face Select").click();
   assert.deepEqual(scopes, ["face"]);
   assert.equal(primary.attributes["aria-label"], "Face Select");
+  assert.equal(primary.attributes["data-active"], "true");
   assert.equal(find("Face Select").hidden, true);
   assert.equal(find("Body Select").hidden, false);
   assert.equal(find("Outline Select").hidden, true);

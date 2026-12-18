@@ -78,6 +78,7 @@ export function createSelectionOverlay(
     const current = scopes.find((item) => item.scope === scope)!;
     primary.title = `${current.label} Select`;
     primary.setAttribute("aria-label", `${current.label} Select`);
+    primary.setAttribute("data-active", "true");
     primary.setAttribute("aria-expanded", String(expanded));
     primary.querySelector("img")!.src = current.icon;
     scopeOptions.hidden = !expanded;
