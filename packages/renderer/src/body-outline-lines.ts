@@ -143,37 +143,40 @@ export class BodyOutlineLines {
       for (const { edges, style, isSelected, isSilhouette } of batches) {
         if (!isSelected && style.thickness <= 0) continue;
         const includeOccluded = this.includeOccluded || isSilhouette;
-        if (!isSilhouette && !includeOccluded) visibility ??= new OutlineVisibility(faces, camera, group);
-        const { positions, distances } = this.chainEdges(body.vertices, edges, isSilhouette ? undefined : visibility);
-        if (!positions.length) continue;
-        const geometry = new LineSegmentsGeometry().setPositions(positions);
-        const buffer = new THREE.InstancedInterleavedBuffer(new Float32Array(distances), 2, 1);
-        geometry.setAttribute("instanceDistanceStart", new THREE.InterleavedBufferAttribute(buffer, 1, 0));
-        geometry.setAttribute("instanceDistanceEnd", new THREE.InterleavedBufferAttribute(buffer, 1, 1));
-        const materialOptions = {
-          color: isSelected ? 0xff0000 : style.color,
-          linewidth: isSelected ? Math.min(Math.max(1, style.thickness * 1.5), 3) : style.thickness,
-          dashed: !isSelected && style.dashSize > 0,
-          dashSize: style.dashSize,
-          gapSize: style.dashSize,
-          depthTest: includeOccluded && !isSelected,
-          depthWrite: includeOccluded && !isSelected,
-          transparent: !includeOccluded || isSelected,
-        };
-        const material = isSelected
-          ? new LineMaterial(materialOptions)
-          : createDepthBiasedLineMaterial(materialOptions, this.edgeDepthBias);
-        material.resolution.set(width, height);
-        const line = new LineSegments2(geometry, material);
-        line.userData.isEdgeLine = true;
-        line.userData.isBodyOutline = true;
-        line.userData.isBodySilhouette = isSilhouette;
-        line.userData.bodyIndex = bodyIndex;
-        line.userData.isSelectionHighlight = isSelected;
-        if (isSelected) line.layers.set(1);
-        line.renderOrder = includeOccluded && !isSelected ? 0 : 2;
-        line.frustumCulled = false;
-        this.lines.push(line);
+        const passes = includeOccluded && !isSilhouette && !isSelected ? [true, false] : [includeOccluded];
+        for (const depthTested of passes) {
+          if (!isSilhouette && !depthTested) visibility ??= new OutlineVisibility(faces, camera, group);
+          const { positions, distances } = this.chainEdges(body.vertices, edges, depthTested || isSilhouette ? undefined : visibility);
+          if (!positions.length) continue;
+          const geometry = new LineSegmentsGeometry().setPositions(positions);
+          const buffer = new THREE.InstancedInterleavedBuffer(new Float32Array(distances), 2, 1);
+          geometry.setAttribute("instanceDistanceStart", new THREE.InterleavedBufferAttribute(buffer, 1, 0));
+          geometry.setAttribute("instanceDistanceEnd", new THREE.InterleavedBufferAttribute(buffer, 1, 1));
+          const materialOptions = {
+            color: isSelected ? 0xff0000 : style.color,
+            linewidth: isSelected ? Math.min(Math.max(1, style.thickness * 1.5), 3) : style.thickness,
+            dashed: !isSelected && style.dashSize > 0,
+            dashSize: style.dashSize,
+            gapSize: style.dashSize,
+            depthTest: depthTested && !isSelected,
+            depthWrite: depthTested && !isSelected,
+            transparent: !depthTested || isSelected,
+          };
+          const material = isSelected
+            ? new LineMaterial(materialOptions)
+            : createDepthBiasedLineMaterial(materialOptions, this.edgeDepthBias);
+          material.resolution.set(width, height);
+          const line = new LineSegments2(geometry, material);
+          line.userData.isEdgeLine = true;
+          line.userData.isBodyOutline = true;
+          line.userData.isBodySilhouette = isSilhouette;
+          line.userData.bodyIndex = bodyIndex;
+          line.userData.isSelectionHighlight = isSelected;
+          if (isSelected) line.layers.set(1);
+          line.renderOrder = depthTested && !isSelected ? 0 : 2;
+          line.frustumCulled = false;
+          this.lines.push(line);
+        }
       }
     }
   }
