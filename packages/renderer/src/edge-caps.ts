@@ -161,27 +161,59 @@ export function enableEdgeCaps(material: LineMaterial): void {
       "dir = normalize( dir );",
       `dir = normalize( dir );
       vLineDirection = dir;
-      vLineLength = length( ( ndcEnd.xy - ndcStart.xy ) * vec2( aspect, 1.0 ) ) *
-        resolution.y * 0.5 / max( linewidth, 1e-8 );
-      vLinePosition = position.y < 0.0 ? -1.0 :
-        ( position.y > 1.0 ? vLineLength + 1.0 : position.y * vLineLength );
-      vec4 capStartClip = projectionMatrix * modelViewMatrix * vec4( instanceStart + instanceCapStart, 1.0 );
-      vec4 capEndClip = projectionMatrix * modelViewMatrix * vec4( instanceEnd + instanceCapEnd, 1.0 );
-      vec2 capStartDirection = capStartClip.xy / capStartClip.w - clipStart.xy / clipStart.w;
-      vec2 capEndDirection = capEndClip.xy / capEndClip.w - clipEnd.xy / clipEnd.w;
-      capStartDirection.x *= aspect;
-      capEndDirection.x *= aspect;
-      vCapStartDirection = vec3(
-        length( capStartDirection ) > 1e-8 ? normalize( capStartDirection ) : vec2( 0.0 ),
-        dot( instanceCapStart, instanceCapStart ) > 0.0 && length( capStartDirection ) > 1e-8 ? 1.0 : 0.0
-      );
-      vCapEndDirection = vec3(
-        length( capEndDirection ) > 1e-8 ? normalize( capEndDirection ) : vec2( 0.0 ),
-        dot( instanceCapEnd, instanceCapEnd ) > 0.0 && length( capEndDirection ) > 1e-8 ? 1.0 : 0.0
-      );`,
+      vCapStartDirection = vec3( 0.0 );
+      vCapEndDirection = vec3( 0.0 );
+      if ( dot( instanceCapStart, instanceCapStart ) > 0.0 ) {
+        vec4 viewDirection = modelViewMatrix * vec4( instanceCapStart, 0.0 );
+        vec4 clipDirection = projectionMatrix * viewDirection;
+        vec2 screenDirection =
+          ( clipDirection.xy * clipStart.w - clipStart.xy * clipDirection.w ) /
+          ( clipStart.w * clipStart.w );
+        screenDirection.x *= aspect;
+        float screenDirectionLength = length( screenDirection );
+        if ( screenDirectionLength > 1e-8 ) {
+          vCapStartDirection = vec3( screenDirection / screenDirectionLength, 1.0 );
+        }
+      }
+      if ( dot( instanceCapEnd, instanceCapEnd ) > 0.0 ) {
+        vec4 viewDirection = modelViewMatrix * vec4( instanceCapEnd, 0.0 );
+        vec4 clipDirection = projectionMatrix * viewDirection;
+        vec2 screenDirection =
+          ( clipDirection.xy * clipEnd.w - clipEnd.xy * clipDirection.w ) /
+          ( clipEnd.w * clipEnd.w );
+        screenDirection.x *= aspect;
+        float screenDirectionLength = length( screenDirection );
+        if ( screenDirectionLength > 1e-8 ) {
+          vCapEndDirection = vec3( screenDirection / screenDirectionLength, 1.0 );
+        }
+      }
+      float capStartExtension = 1.0;
+      float capEndExtension = 1.0;
+      vec2 lineSide = vec2( vLineDirection.y, -vLineDirection.x );
+      if ( vCapStartDirection.z > 0.5 ) {
+        vec2 capNormal = vec2( -vCapStartDirection.y, vCapStartDirection.x );
+        capStartExtension = min( 32.0, max( 1.0,
+          abs( dot( capNormal, lineSide ) ) /
+          max( abs( dot( capNormal, vLineDirection ) ), 1e-5 ) ) );
+      }
+      if ( vCapEndDirection.z > 0.5 ) {
+        vec2 capNormal = vec2( -vCapEndDirection.y, vCapEndDirection.x );
+        capEndExtension = min( 32.0, max( 1.0,
+          abs( dot( capNormal, lineSide ) ) /
+          max( abs( dot( capNormal, vLineDirection ) ), 1e-5 ) ) );
+      }
+      vLineLength = 0.0;
+      vLinePosition = 0.0;
+      if ( dot( instanceCapStart, instanceCapStart ) > 0.0 ||
+           dot( instanceCapEnd, instanceCapEnd ) > 0.0 ) {
+        vLineLength = length( ( ndcEnd.xy - ndcStart.xy ) * vec2( aspect, 1.0 ) ) *
+          resolution.y / max( linewidth, 1e-8 );
+        vLinePosition = position.y < 0.0 ? -capStartExtension :
+          ( position.y > 1.0 ? vLineLength + capEndExtension : position.y * vLineLength );
+      }`,
     )
-    .replace("offset += - dir;", "offset += - dir * instanceCaps.x;")
-    .replace("offset += dir;", "offset += dir * instanceCaps.y;");
+    .replace("offset += - dir;", "offset += - dir * instanceCaps.x * capStartExtension;")
+    .replace("offset += dir;", "offset += dir * instanceCaps.y * capEndExtension;");
   material.fragmentShader = material.fragmentShader
     .replace(
       "varying float vLineDistance;",
