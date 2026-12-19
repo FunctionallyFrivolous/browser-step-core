@@ -11,13 +11,11 @@ interface Edge {
 
 type Endpoint<T extends Edge> = { edge: T; end: 0 | 1; direction: THREE.Vector3 };
 
-export function classifyEdgeCaps<T extends Edge>(edges: Iterable<T>): Map<T, [boolean, boolean]> {
-  const caps = new Map<T, [boolean, boolean]>();
+function groupEdgeEndpoints<T extends Edge>(edges: Iterable<T>): Endpoint<T>[][] {
   const vertices = new Map<string, Endpoint<T>[]>();
   for (const edge of edges) {
     const p = edge.positions;
     if (p.length < 6) continue;
-    caps.set(edge, [false, false]);
     for (const end of [0, 1] as const) {
       const offset = end === 0 ? 0 : p.length - 3;
       const adjacent = end === 0 ? 3 : p.length - 6;
@@ -33,34 +31,175 @@ export function classifyEdgeCaps<T extends Edge>(edges: Iterable<T>): Map<T, [bo
       vertices.set(key, group);
     }
   }
-  for (const group of vertices.values()) {
+  return [...vertices.values()];
+}
+
+function isRoundCap<T extends Edge>(group: Endpoint<T>[], endpoint: Endpoint<T>): boolean {
+  return group.length === 2 ||
+    (group.length > 2 && group.some((other) =>
+      other !== endpoint && endpoint.direction.lengthSq() > 0 &&
+      endpoint.direction.dot(other.direction) < -0.9999));
+}
+
+export function classifyEdgeCaps<T extends Edge>(edges: Iterable<T>): Map<T, [boolean, boolean]> {
+  const caps = new Map<T, [boolean, boolean]>();
+  const groups = groupEdgeEndpoints(edges);
+  for (const group of groups) {
+    for (const endpoint of group) caps.set(endpoint.edge, [false, false]);
+  }
+  for (const group of groups) {
     for (const endpoint of group) {
-      caps.get(endpoint.edge)![endpoint.end] = group.length === 2 ||
-        (group.length > 2 && group.some((other) =>
-          other !== endpoint && endpoint.direction.lengthSq() > 0 &&
-          endpoint.direction.dot(other.direction) < -0.9999));
+      caps.get(endpoint.edge)![endpoint.end] = isRoundCap(group, endpoint);
     }
   }
   return caps;
 }
 
+export function classifyEdgeCapDirections<T extends Edge>(
+  edges: Iterable<T>,
+): Map<T, [number[] | undefined, number[] | undefined]> {
+  const directions = new Map<T, [number[] | undefined, number[] | undefined]>();
+  const groups = groupEdgeEndpoints(edges);
+  for (const group of groups) {
+    for (const endpoint of group) directions.set(endpoint.edge, [undefined, undefined]);
+  }
+  for (const group of groups) {
+    if (group.length < 3) continue;
+    for (const endpoint of group) {
+      if (isRoundCap(group, endpoint)) continue;
+      const candidates = group.filter((other) =>
+        other.edge !== endpoint.edge && other.direction.lengthSq() > 0);
+      const continuations = candidates.filter((candidate) =>
+        group.some((other) =>
+          other !== candidate && other.edge !== endpoint.edge &&
+          candidate.direction.dot(other.direction) < -0.9999));
+      const intersectingEdges = continuations.length ? continuations : candidates;
+      intersectingEdges.sort((a, b) =>
+        Math.abs(endpoint.direction.dot(a.direction)) -
+        Math.abs(endpoint.direction.dot(b.direction)));
+      const intersectingEdge = intersectingEdges[0];
+      if (intersectingEdge) {
+        directions.get(endpoint.edge)![endpoint.end] = intersectingEdge.direction.toArray();
+      }
+    }
+  }
+  return directions;
+}
+
 export function createCappedEdgeGeometry(
-  positions: number[], caps: number[],
+  positions: number[], caps: number[], capDirections: number[] = [],
 ): LineSegmentsGeometry {
   const geometry = new LineSegmentsGeometry().setPositions(positions);
   geometry.setAttribute("instanceCaps", new THREE.InstancedBufferAttribute(new Float32Array(caps), 2));
+  const directions = capDirections.length
+    ? capDirections
+    : new Array(positions.length).fill(0);
+  geometry.setAttribute(
+    "instanceCapStart",
+    new THREE.InstancedBufferAttribute(
+      new Float32Array(directions.filter((_, index) => index % 6 < 3)),
+      3,
+    ),
+  );
+  geometry.setAttribute(
+    "instanceCapEnd",
+    new THREE.InstancedBufferAttribute(
+      new Float32Array(directions.filter((_, index) => index % 6 >= 3)),
+      3,
+    ),
+  );
   return geometry;
 }
 
-export function appendEdgeCaps(caps: number[], pointCount: number, ends: [boolean, boolean]): void {
+export function appendEdgeCaps(
+  caps: number[],
+  pointCount: number,
+  ends: [boolean, boolean],
+  capDirections: [number[] | undefined, number[] | undefined] = [undefined, undefined],
+): void {
   for (let segment = 0; segment < pointCount - 1; segment++) {
-    caps.push(segment === 0 ? Number(ends[0]) : 1, segment === pointCount - 2 ? Number(ends[1]) : 1);
+    const start = segment === 0;
+    const end = segment === pointCount - 2;
+    caps.push(
+      start ? Number(ends[0] || capDirections[0] !== undefined) : 1,
+      end ? Number(ends[1] || capDirections[1] !== undefined) : 1,
+    );
+  }
+}
+
+export function appendEdgeCapDirections(
+  directions: number[],
+  pointCount: number,
+  capDirections: [number[] | undefined, number[] | undefined],
+): void {
+  for (let segment = 0; segment < pointCount - 1; segment++) {
+    directions.push(
+      ...(segment === 0 ? capDirections[0] ?? [0, 0, 0] : [0, 0, 0]),
+      ...(segment === pointCount - 2 ? capDirections[1] ?? [0, 0, 0] : [0, 0, 0]),
+    );
   }
 }
 
 export function enableEdgeCaps(material: LineMaterial): void {
   material.vertexShader = material.vertexShader
-    .replace("attribute vec3 instanceStart;", "attribute vec2 instanceCaps;\n\t\tattribute vec3 instanceStart;")
+    .replace(
+      "uniform vec2 resolution;",
+      `uniform vec2 resolution;
+      attribute vec2 instanceCaps;
+      attribute vec3 instanceCapStart;
+      attribute vec3 instanceCapEnd;
+      varying vec2 vLineDirection;
+      varying vec3 vCapStartDirection;
+      varying vec3 vCapEndDirection;`,
+    )
+    .replace(
+      "dir = normalize( dir );",
+      `dir = normalize( dir );
+      vLineDirection = dir;
+      vec4 capStartClip = projectionMatrix * modelViewMatrix * vec4( instanceStart + instanceCapStart, 1.0 );
+      vec4 capEndClip = projectionMatrix * modelViewMatrix * vec4( instanceEnd + instanceCapEnd, 1.0 );
+      vec2 capStartDirection = capStartClip.xy / capStartClip.w - clipStart.xy / clipStart.w;
+      vec2 capEndDirection = capEndClip.xy / capEndClip.w - clipEnd.xy / clipEnd.w;
+      capStartDirection.x *= aspect;
+      capEndDirection.x *= aspect;
+      vCapStartDirection = vec3(
+        length( capStartDirection ) > 1e-8 ? normalize( capStartDirection ) : vec2( 0.0 ),
+        dot( instanceCapStart, instanceCapStart ) > 0.0 && length( capStartDirection ) > 1e-8 ? 1.0 : 0.0
+      );
+      vCapEndDirection = vec3(
+        length( capEndDirection ) > 1e-8 ? normalize( capEndDirection ) : vec2( 0.0 ),
+        dot( instanceCapEnd, instanceCapEnd ) > 0.0 && length( capEndDirection ) > 1e-8 ? 1.0 : 0.0
+      );`,
+    )
     .replace("offset += - dir;", "offset += - dir * instanceCaps.x;")
     .replace("offset += dir;", "offset += dir * instanceCaps.y;");
+  material.fragmentShader = material.fragmentShader
+    .replace(
+      "varying float vLineDistance;",
+      `varying float vLineDistance;
+      varying vec2 vLineDirection;
+      varying vec3 vCapStartDirection;
+      varying vec3 vCapEndDirection;`,
+    )
+    .replace(
+      "#include <clipping_planes_fragment>",
+      `#include <clipping_planes_fragment>
+      vec2 lineSide = vec2( vLineDirection.y, -vLineDirection.x );
+      if ( vCapStartDirection.z > 0.5 ) {
+        vec2 capNormal = vec2( -vCapStartDirection.y, vCapStartDirection.x );
+        float inside = dot( vLineDirection, capNormal );
+        vec2 fromStart = vUv.x * lineSide + vUv.y * vLineDirection;
+        if ( abs( inside ) > 1e-5 && dot( fromStart, capNormal ) * inside < 0.0 ) discard;
+      }
+      if ( vCapEndDirection.z > 0.5 ) {
+        vec2 capNormal = vec2( -vCapEndDirection.y, vCapEndDirection.x );
+        float inside = dot( -vLineDirection, capNormal );
+        vec2 fromEnd = vUv.x * lineSide + ( vUv.y - 1.0 ) * vLineDirection;
+        if ( abs( inside ) > 1e-5 && dot( fromEnd, capNormal ) * inside < 0.0 ) discard;
+      }
+      bool angledEndCap =
+        ( vUv.y < -1.0 && vCapStartDirection.z > 0.5 ) ||
+        ( vUv.y > 1.0 && vCapEndDirection.z > 0.5 );`,
+    )
+    .replaceAll("if ( abs( vUv.y ) > 1.0 ) {", "if ( abs( vUv.y ) > 1.0 && !angledEndCap ) {");
 }
