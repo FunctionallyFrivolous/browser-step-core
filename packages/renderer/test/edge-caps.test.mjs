@@ -16,9 +16,9 @@ test("classifies each vertex independently, including branches and closed edges"
   const coincident = edge(5, [0, 0, 0, 0, 0, 1], [6, 7]);
   const caps = classifyEdgeCaps([left, right, branch, corner, closed, coincident]);
   assert.deepEqual(caps.get(left), [false, true]);
-  assert.deepEqual(caps.get(right), [true, true]);
+  assert.deepEqual(caps.get(right), [true, false]);
   assert.deepEqual(caps.get(branch), [false, false]);
-  assert.deepEqual(caps.get(corner), [true, false]);
+  assert.deepEqual(caps.get(corner), [false, false]);
   assert.deepEqual(caps.get(closed), [true, true]);
   assert.deepEqual(caps.get(coincident), [false, false]);
 });
@@ -57,6 +57,23 @@ test("angles a flat junction cap along the intersecting continuation", () => {
   const highlight = group.children.find((item) => item.userData.isEdgeSelectionHighlight);
   assert.deepEqual([...highlight.geometry.getAttribute("instanceCapEnd").array], [1, 0, 0]);
   assert.match(highlight.material.fragmentShader, /dot\( fromEnd, capNormal \) \* inside < 0\.0/);
+});
+
+test("keeps end-to-end continuations round and angles non-collinear two-edge corners", () => {
+  const first = edge(0, [0, 0, 0, 1, 0, 0], [0, 1], [[1, 0, 0], [-1, 0, 0]]);
+  const continuation = edge(1, [1, 0, 0, 2, 0, 0], [1, 2], [[1, 0, 0], [-1, 0, 0]]);
+  const continuationCaps = classifyEdgeCaps([first, continuation]);
+  assert.equal(continuationCaps.get(first)[1], true);
+  assert.equal(continuationCaps.get(continuation)[0], true);
+
+  const firstCorner = edge(2, [0, 0, 0, 1, 0, 0], [4, 5], [[1, 0, 0], [-1, 0, 0]]);
+  const corner = edge(3, [1, 0, 0, 1, 1, 0], [5, 6], [[0, 1, 0], [0, -1, 0]]);
+  const caps = classifyEdgeCaps([firstCorner, corner]);
+  const directions = classifyEdgeCapDirections([firstCorner, corner]);
+  assert.equal(caps.get(firstCorner)[1], false);
+  assert.equal(caps.get(corner)[0], false);
+  assert.deepEqual(directions.get(firstCorner)[1], [0, 1, 0]);
+  assert.deepEqual(directions.get(corner)[0], [-1, 0, 0]);
 });
 
 test("applies cap flags to first and last segments and selected edge highlights", () => {

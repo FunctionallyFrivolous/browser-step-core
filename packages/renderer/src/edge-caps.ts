@@ -35,10 +35,14 @@ function groupEdgeEndpoints<T extends Edge>(edges: Iterable<T>): Endpoint<T>[][]
 }
 
 function isRoundCap<T extends Edge>(group: Endpoint<T>[], endpoint: Endpoint<T>): boolean {
-  return group.length === 2 ||
-    (group.length > 2 && group.some((other) =>
+  if (group.length === 2) {
+    const other = group.find((candidate) => candidate !== endpoint)!;
+    return other.edge === endpoint.edge ||
+      endpoint.direction.dot(other.direction) < -0.9999;
+  }
+  return group.length > 2 && group.some((other) =>
       other !== endpoint && endpoint.direction.lengthSq() > 0 &&
-      endpoint.direction.dot(other.direction) < -0.9999));
+      endpoint.direction.dot(other.direction) < -0.9999);
 }
 
 export function classifyEdgeCaps<T extends Edge>(edges: Iterable<T>): Map<T, [boolean, boolean]> {
@@ -64,7 +68,6 @@ export function classifyEdgeCapDirections<T extends Edge>(
     for (const endpoint of group) directions.set(endpoint.edge, [undefined, undefined]);
   }
   for (const group of groups) {
-    if (group.length < 3) continue;
     for (const endpoint of group) {
       if (isRoundCap(group, endpoint)) continue;
       const candidates = group.filter((other) =>
@@ -149,6 +152,8 @@ export function enableEdgeCaps(material: LineMaterial): void {
       attribute vec3 instanceCapStart;
       attribute vec3 instanceCapEnd;
       varying vec2 vLineDirection;
+      varying float vLineLength;
+      varying float vLinePosition;
       varying vec3 vCapStartDirection;
       varying vec3 vCapEndDirection;`,
     )
@@ -156,6 +161,10 @@ export function enableEdgeCaps(material: LineMaterial): void {
       "dir = normalize( dir );",
       `dir = normalize( dir );
       vLineDirection = dir;
+      vLineLength = length( ( ndcEnd.xy - ndcStart.xy ) * vec2( aspect, 1.0 ) ) *
+        resolution.y * 0.5 / max( linewidth, 1e-8 );
+      vLinePosition = position.y < 0.0 ? -1.0 :
+        ( position.y > 1.0 ? vLineLength + 1.0 : position.y * vLineLength );
       vec4 capStartClip = projectionMatrix * modelViewMatrix * vec4( instanceStart + instanceCapStart, 1.0 );
       vec4 capEndClip = projectionMatrix * modelViewMatrix * vec4( instanceEnd + instanceCapEnd, 1.0 );
       vec2 capStartDirection = capStartClip.xy / capStartClip.w - clipStart.xy / clipStart.w;
@@ -178,6 +187,8 @@ export function enableEdgeCaps(material: LineMaterial): void {
       "varying float vLineDistance;",
       `varying float vLineDistance;
       varying vec2 vLineDirection;
+      varying float vLineLength;
+      varying float vLinePosition;
       varying vec3 vCapStartDirection;
       varying vec3 vCapEndDirection;`,
     )
@@ -188,13 +199,13 @@ export function enableEdgeCaps(material: LineMaterial): void {
       if ( vCapStartDirection.z > 0.5 ) {
         vec2 capNormal = vec2( -vCapStartDirection.y, vCapStartDirection.x );
         float inside = dot( vLineDirection, capNormal );
-        vec2 fromStart = vUv.x * lineSide + vUv.y * vLineDirection;
+        vec2 fromStart = vUv.x * lineSide + vLinePosition * vLineDirection;
         if ( abs( inside ) > 1e-5 && dot( fromStart, capNormal ) * inside < 0.0 ) discard;
       }
       if ( vCapEndDirection.z > 0.5 ) {
         vec2 capNormal = vec2( -vCapEndDirection.y, vCapEndDirection.x );
         float inside = dot( -vLineDirection, capNormal );
-        vec2 fromEnd = vUv.x * lineSide + ( vUv.y - 1.0 ) * vLineDirection;
+        vec2 fromEnd = vUv.x * lineSide + ( vLinePosition - vLineLength ) * vLineDirection;
         if ( abs( inside ) > 1e-5 && dot( fromEnd, capNormal ) * inside < 0.0 ) discard;
       }
       bool angledEndCap =
