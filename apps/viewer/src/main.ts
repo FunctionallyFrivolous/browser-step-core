@@ -10,6 +10,7 @@ import {
   alignViewToNormal,
   createStepRenderer,
   DEFAULT_BACKGROUND_COLOR,
+  DEFAULT_OUTLINE_DEPTH_BIAS,
   type CameraProjection,
   type OrbitMode,
   type SelectionScope,
@@ -18,6 +19,7 @@ import { defaultSample, sampleModels } from "@browser-step/samples";
 import { AppearanceEdit, updateEdgeStyleControls, updateFaceStyleControls } from "./selection-style";
 import { getContourStyleTargets, getEdgeGroup, getEdgeGroupBodies } from "./edge-groups";
 import { InputHistory, snapshotCommand } from "./history";
+import { createOutlineDepthBiasControl } from "./outline-depth-bias-control";
 import { createSelectionOverlay, type EdgeGroup } from "./selection-overlay";
 
 const app = document.querySelector<HTMLDivElement>("#app");
@@ -237,6 +239,7 @@ controls.append(
   edgeThicknessControl,
   edgeDashControl,
   occludedOutlinesControl,
+  createOutlineDepthBiasControl(document, DEFAULT_OUTLINE_DEPTH_BIAS, (bias) => renderer.setOutlineDepthBias(bias)),
   projectionSelect,
   orbitModeControl,
   lightingControl,
