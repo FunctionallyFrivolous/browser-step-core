@@ -1,4 +1,4 @@
-import type { SelectionScope } from "@browser-step/renderer";
+import type { EdgeVisibilityStyle, SelectionScope } from "@browser-step/renderer";
 
 export type EdgeGroup = "hard" | "soft" | "outline" | "silhouette";
 
@@ -21,6 +21,7 @@ export function createSelectionOverlay(
   document: Document,
   onScope: (scope: SelectionScope) => void,
   onGroup: (group: EdgeGroup) => void,
+  onEdgeVisibilityStyle: (style: EdgeVisibilityStyle) => void,
   bodyAction: HTMLButtonElement,
 ) {
   const element = document.createElement("div");
@@ -51,6 +52,7 @@ export function createSelectionOverlay(
   let expanded = false;
   let tangent = false;
   let group: EdgeGroup | undefined;
+  let edgeVisibilityStyle: EdgeVisibilityStyle = "both";
   let modelLoaded = false;
   const primary = button("Body Select", scopes[0].icon);
   primary.setAttribute("aria-expanded", "false");
@@ -73,9 +75,36 @@ export function createSelectionOverlay(
     additionalOptions.append(control);
     return { ...item, control };
   });
+  const edgeStyleButtons = ([
+    ["visible", "Edit Visible Lines"],
+    ["hidden", "Edit Hidden Lines"],
+  ] as const).map(([style, label]) => {
+    const control = document.createElement("button");
+    control.type = "button";
+    control.className = "selection-overlay-edge-style";
+    control.setAttribute("aria-label", label);
+    control.setAttribute("title", label);
+    control.setAttribute("data-style", style);
+    control.addEventListener("click", () => {
+      edgeVisibilityStyle = edgeVisibilityStyle === style ? "both" : style;
+      onEdgeVisibilityStyle(edgeVisibilityStyle);
+      render();
+    });
+    additionalOptions.append(control);
+    return { style, label, control };
+  });
+  const edgeStyleIndicator = document.createElement("button");
+  edgeStyleIndicator.type = "button";
+  edgeStyleIndicator.className = "selection-overlay-edge-style-indicator";
+  edgeStyleIndicator.addEventListener("click", () => {
+    edgeVisibilityStyle = "both";
+    onEdgeVisibilityStyle(edgeVisibilityStyle);
+    render();
+  });
 
   function render(): void {
     const current = scopes.find((item) => item.scope === scope)!;
+    element.setAttribute("data-menu-expanded", String(expanded));
     primary.title = `${current.label} Select`;
     primary.setAttribute("aria-label", `${current.label} Select`);
     primary.setAttribute("data-active", "true");
@@ -90,6 +119,18 @@ export function createSelectionOverlay(
       item.control.disabled = item.id !== "tangent" && !modelLoaded;
       item.control.setAttribute("aria-pressed", String(item.id === "tangent" ? tangent : item.id === group));
     }
+    for (const item of edgeStyleButtons) {
+      item.control.hidden = scope !== "edge";
+      item.control.disabled = !modelLoaded;
+      item.control.setAttribute("aria-pressed", String(item.style === edgeVisibilityStyle));
+    }
+    const activeStyle = edgeStyleButtons.find((item) => item.style === edgeVisibilityStyle);
+    edgeStyleIndicator.hidden = edgeVisibilityStyle === "both" || (expanded && scope === "edge");
+    edgeStyleIndicator.setAttribute("data-style", edgeVisibilityStyle);
+    if (activeStyle) {
+      edgeStyleIndicator.setAttribute("aria-label", activeStyle.label);
+      edgeStyleIndicator.setAttribute("title", activeStyle.label);
+    }
   }
 
   primary.addEventListener("click", () => {
@@ -97,12 +138,14 @@ export function createSelectionOverlay(
     render();
   });
   element.append(scopeOptions, primary, additionalOptions);
+  element.append(edgeStyleIndicator);
   render();
   return {
     element,
     get tangent() { return tangent; },
     setScope(value: SelectionScope) { scope = value; render(); },
     setGroup(value: EdgeGroup | undefined) { group = value; render(); },
+    setEdgeVisibilityStyle(value: EdgeVisibilityStyle) { edgeVisibilityStyle = value; render(); },
     setModelLoaded(value: boolean) { modelLoaded = value; render(); },
   };
 }

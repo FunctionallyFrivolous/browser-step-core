@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CommandManager } from "../../../packages/core/src/index.ts";
+import {
+  captureGeometryAppearance,
+  createGeometryGroup,
+  getGeometryGroupEdgeStyle,
+  restoreGeometryAppearance,
+  setGeometryGroupEdgeColor,
+  setGeometryGroupEdgeSelection,
+} from "../../../packages/renderer/src/index.ts";
 import { InputHistory, snapshotCommand } from "../src/history.ts";
 
 test("visibility history restores hidden bodies without restoring selection", async () => {
@@ -29,6 +37,38 @@ test("visibility history restores hidden bodies without restoring selection", as
   await manager.undo();
   await manager.undo();
   assert.deepEqual(state, { hidden: [], color: 1 });
+});
+
+test("undo and redo restore one-sided edge styles without losing selection", async () => {
+  const manager = new CommandManager();
+  const group = createGeometryGroup([{
+    faceIndex: 4,
+    bodyIndex: 0,
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+    indices: new Uint32Array([0, 1, 2]),
+    edges: [{ edgeIndex: 9, positions: new Float32Array([0, 0, 0, 1, 0, 0]) }],
+  }]);
+  setGeometryGroupEdgeSelection(group, [9]);
+  const capture = () => captureGeometryAppearance(group);
+  const restore = (state) => restoreGeometryAppearance(group, state);
+  await manager.execute(snapshotCommand(capture, restore, () => {
+    setGeometryGroupEdgeColor(group, 0x123456, [], [9], "hidden");
+  }));
+
+  assert.equal(getGeometryGroupEdgeStyle(group, 9, "hidden").color, 0x123456);
+  assert.deepEqual([...group.userData.selectedEdgeIndices], [9]);
+  await manager.undo();
+  assert.equal(getGeometryGroupEdgeStyle(group, 9, "hidden").color, 0x000000);
+  assert.equal(group.children.some((object) => object.userData.isHiddenStyleLine), false);
+  assert.deepEqual([...group.userData.selectedEdgeIndices], [9]);
+  await manager.redo();
+  assert.equal(getGeometryGroupEdgeStyle(group, 9, "hidden").color, 0x123456);
+  assert.deepEqual([...group.userData.selectedEdgeIndices], [9]);
+
+  group.traverse((object) => {
+    object.geometry?.dispose();
+    object.material?.dispose();
+  });
 });
 
 test("groups live color and slider previews into one command per completed interaction", async () => {

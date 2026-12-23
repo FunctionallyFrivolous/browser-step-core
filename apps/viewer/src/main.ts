@@ -10,6 +10,7 @@ import {
   alignViewToNormal,
   createStepRenderer,
   DEFAULT_BACKGROUND_COLOR,
+  type EdgeVisibilityStyle,
   type CameraProjection,
   type OrbitMode,
   type SelectionScope,
@@ -24,6 +25,32 @@ const app = document.querySelector<HTMLDivElement>("#app");
 
 if (!app) {
   throw new Error("Viewer root element was not found.");
+}
+
+function setEdgeVisibilityStyle(value: EdgeVisibilityStyle): void {
+  edgeVisibilityStyle = value;
+  selectionOverlay.setEdgeVisibilityStyle(value);
+  if (selectedEdgeGroup === "outline" || selectedEdgeGroup === "silhouette") {
+    const silhouette = selectedEdgeGroup === "silhouette";
+    updateEdgeStyleControls(
+      styleControls,
+      renderer.getBodyOutlineStyle(selectedOutlineIndices[0], silhouette),
+    );
+  } else {
+    const edgeIndex = selectedEdgeIndices.values().next().value ??
+      renderer.getEdgeIndicesForFaces(selection.selectedFaces)[0] ??
+      renderer.getEdgeIndicesForFaces(
+        getVisibleBodyIndices().flatMap((bodyIndex) => bodyFaces.get(bodyIndex) ?? []),
+      )[0];
+    updateEdgeStyleControls(
+      styleControls,
+      edgeIndex === undefined
+        ? undefined
+        : renderer.getEdgeStyle(edgeIndex, value === "both" ? "visible" : value),
+    );
+  }
+  updateEdgeDashControl();
+  syncControlValues();
 }
 
 const heading = document.createElement("h1");
@@ -216,7 +243,7 @@ viewport.className = "viewport";
 const selectionOverlay = createSelectionOverlay(document, changeSelectionScope, (group) => {
   if (selectedEdgeGroup === group) clearSelection();
   else selectEdgeGroup(group);
-}, hideBodiesButton);
+}, setEdgeVisibilityStyle, hideBodiesButton);
 viewport.append(selectionOverlay.element);
 
 const viewer = document.createElement("section");
@@ -261,6 +288,7 @@ let selectionScope: SelectionScope = "object";
 const selectedEdgeIndices = new Set<number>();
 let selectedOutlineIndices: number[] = [];
 let selectedEdgeGroup: EdgeGroup | undefined;
+let edgeVisibilityStyle: EdgeVisibilityStyle = "both";
 let globalEdgeDashSize = 0;
 let bodyFaces = new Map<number, number[]>();
 let hiddenBodies = new Set<number>();
@@ -475,12 +503,18 @@ window.addEventListener("keydown", (event) => {
 
 function updateSelectedFaceControls(faceIndex: number): void {
   updateFaceStyleControls(styleControls, renderer.getFaceStyle(faceIndex));
-  updateEdgeStyleControls(styleControls, renderer.getFaceEdgeStyle(faceIndex));
+  updateEdgeStyleControls(
+    styleControls,
+    renderer.getFaceEdgeStyle(faceIndex, edgeVisibilityStyle === "both" ? "visible" : edgeVisibilityStyle),
+  );
   syncControlValues();
 }
 
 function updateSelectedEdgeControls(edgeIndex: number): void {
-  updateEdgeStyleControls(styleControls, renderer.getEdgeStyle(edgeIndex));
+  updateEdgeStyleControls(
+    styleControls,
+    renderer.getEdgeStyle(edgeIndex, edgeVisibilityStyle === "both" ? "visible" : edgeVisibilityStyle),
+  );
   syncControlValues();
 }
 
@@ -531,7 +565,15 @@ function updateEdgeDashControl(): void {
     return;
   }
   const { faces, edges } = getEdgeDashTargets();
-  const size = renderer.getEdgeDashSize(faces, edges) ?? globalEdgeDashSize;
+  const visibleFaces = getVisibleBodyIndices().flatMap((bodyIndex) => bodyFaces.get(bodyIndex) ?? []);
+  const modelEdges = renderer.getEdgeIndicesForFaces(visibleFaces);
+  const sampleEdge = edges[0] ?? (faces.length > 0
+    ? renderer.getEdgeIndicesForFaces(faces)[0]
+    : modelEdges[0]);
+  const style = sampleEdge === undefined
+    ? undefined
+    : renderer.getEdgeStyle(sampleEdge, edgeVisibilityStyle === "both" ? "visible" : edgeVisibilityStyle);
+  const size = style?.dashSize ?? renderer.getEdgeDashSize(faces, edges) ?? globalEdgeDashSize;
   edgeDashSlider.value = String(size);
   edgeDashValue.value = size === 0 ? "Solid" : `${size} units`;
   edgeDashValue.textContent = edgeDashValue.value;
@@ -660,9 +702,9 @@ bindAppearanceInput(faceColorInput, () => {
 bindAppearanceInput(edgeColorInput, () => {
   const color = Number.parseInt(edgeColorInput.value.slice(1), 16);
   if (!selectedEdgeGroup || ((selectedEdgeGroup === "hard" || selectedEdgeGroup === "soft") && selectedEdgeIndices.size > 0)) {
-    renderer.setEdgeColor(color, selection.selectedFaces, [...selectedEdgeIndices]);
+    renderer.setEdgeColor(color, selection.selectedFaces, [...selectedEdgeIndices], edgeVisibilityStyle);
   }
-  setContourStyle({ color });
+  if (edgeVisibilityStyle === "both") setContourStyle({ color });
 });
 let backgroundColor = DEFAULT_BACKGROUND_COLOR;
 function setBackgroundColor(value: number): void {
@@ -687,9 +729,9 @@ bindAppearanceInput(edgeThicknessSlider, () => {
   const thickness = Number(edgeThicknessSlider.value);
   const targetEdgeIndices = getSelectedEdgeIndices();
   if (!selectedEdgeGroup || ((selectedEdgeGroup === "hard" || selectedEdgeGroup === "soft") && selectedEdgeIndices.size > 0)) {
-    renderer.setEdgeThickness(thickness, targetEdgeIndices);
+    renderer.setEdgeThickness(thickness, targetEdgeIndices, edgeVisibilityStyle);
   }
-  setContourStyle({ thickness });
+  if (edgeVisibilityStyle === "both") setContourStyle({ thickness });
   edgeThicknessValue.value = `${thickness} px`;
   edgeThicknessValue.textContent = edgeThicknessValue.value;
 });
@@ -697,9 +739,9 @@ bindAppearanceInput(edgeDashSlider, () => {
   const size = Number(edgeDashSlider.value);
   const { faces, edges } = getEdgeDashTargets();
   if (!selectedEdgeGroup || ((selectedEdgeGroup === "hard" || selectedEdgeGroup === "soft") && edges.length > 0)) {
-    renderer.setEdgeDashSize(size, faces, edges);
+    renderer.setEdgeDashSize(size, faces, edges, edgeVisibilityStyle);
   }
-  setContourStyle({ dashSize: size });
+  if (edgeVisibilityStyle === "both") setContourStyle({ dashSize: size });
   if (!selectedEdgeGroup && faces.length === 0 && edges.length === 0) globalEdgeDashSize = size;
   updateEdgeDashControl();
 });

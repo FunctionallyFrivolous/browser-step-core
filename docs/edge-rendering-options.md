@@ -108,6 +108,31 @@ rear edges. It also writes depth for those faces: farther translucent face
 fragments fail the color-pass depth test and do not contribute their usual
 layered blend. This is a deliberate prototype trade-off, not physically correct
 transparency or CAD hidden-line classification. The renderer tests verify pass
+
+## Per-edge visible and hidden styles
+
+The viewer can store independent color, thickness, and dash settings for the
+visible and hidden portions of each topological edge. The default editing mode
+updates both styles together. Selecting visible-only or hidden-only editing
+creates a second display line only when that edge's two styles differ; equal
+styles continue through the existing single-line rendering path.
+
+For split styles, rendering first draws the model faces normally, then rebuilds
+face-only depth immediately before the edge passes. Hidden portions use a
+greater-depth comparison and visible portions use the normal less-equal
+comparison. The edge passes do not write depth, so one edge cannot classify
+another; they compare against face depth only. The same path is used for PNG
+exports, including transparent-background exports, and restores scene,
+visibility, and material state after each render. A shared width-independent
+depth bias keeps the two styles of one edge on the same classification boundary.
+Selected-edge highlights are drawn beneath the styled linework so selection is
+still indicated without replacing the edited edge color.
+
+This is screen-space depth classification, not exact BRep hidden-line
+classification. Intersections, coincident surfaces, depth precision, and
+transparency blending remain subject to the renderer's existing limits. The
+automated tests verify pass state and ordering; they do not substitute for
+visual checks across representative models, projections, and PNG exports. The renderer tests verify pass
 ordering, state restoration, depth-test settings, and unchanged selection
 overlay settings. These findings are qualitative and limited to one model and
 two views; more representative models, grazing angles, and transparency
