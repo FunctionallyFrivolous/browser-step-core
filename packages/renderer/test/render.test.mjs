@@ -652,6 +652,61 @@ test("classifies differing edge styles along the edge centerline, not across its
   disposeGroup(group);
 });
 
+test("defers edge visibility rebuilding during camera movement and restores it when settled", () => {
+  const group = createGeometryGroup([{
+    faceIndex: 0,
+    bodyIndex: 0,
+    positions: new Float32Array([
+      -1, 0, 2, 1, 0, 2, 0, 1, 2,
+    ]),
+    indices: new Uint32Array([0, 1, 2]),
+    edges: [{
+      edgeIndex: 9,
+      positions: new Float32Array([-0.5, -0.05, 0, 0.5, -0.05, 0]),
+    }],
+  }]);
+  const primary = group.children.find((child) =>
+    child.userData.isTopologicalEdgeLine && child.userData.edgeIndex === 9);
+  setGeometryGroupEdgeColor(group, 0xff0000, [], [9], "hidden");
+  setGeometryGroupEdgeThickness(group, 8, [], [9], "hidden");
+  const hidden = primary.userData.hiddenStyleLine;
+  const camera = new THREE.OrthographicCamera(-2, 2, 2, -2, 0.1, 100);
+  camera.position.z = 10;
+  camera.lookAt(0, 0, 0);
+  camera.updateMatrixWorld();
+  const scene = new THREE.Scene();
+  scene.add(group);
+  const styledPasses = [];
+  const renderer = {
+    clear() {},
+    render() {
+      if (primary.visible || hidden.visible) {
+        styledPasses.push([primary.material.depthTest, hidden.material.depthTest]);
+      }
+    },
+  };
+
+  renderSceneWithDepthPrepass(renderer, scene, camera, group);
+  assert.equal(primary.userData.isEdgeVisibilitySplit, true);
+  const initialViewKey = group.userData.edgeStyleVisibilityViewKey;
+
+  camera.position.x = 1;
+  camera.updateMatrixWorld();
+  renderSceneWithDepthPrepass(renderer, scene, camera, group, false, false);
+  assert.equal(primary.geometry.instanceCount, 1);
+  assert.equal(hidden.geometry.instanceCount, 1);
+  assert.equal(primary.userData.isEdgeVisibilitySplit, false);
+  assert.deepEqual(styledPasses.slice(-2), [[true, true], [true, true]]);
+
+  renderSceneWithDepthPrepass(renderer, scene, camera, group);
+  assert.notEqual(group.userData.edgeStyleVisibilityViewKey, initialViewKey);
+  assert.equal(primary.userData.isEdgeVisibilitySplit, true);
+  const visibilityViewKey = group.userData.edgeStyleVisibilityViewKey;
+  setGeometryGroupEdgeThickness(group, 5, [], [9], "hidden");
+  assert.equal(group.userData.edgeStyleVisibilityViewKey, visibilityViewKey);
+  disposeGroup(group);
+});
+
 test("keeps legitimate hidden and visible style transitions along the edge", () => {
   const group = createGeometryGroup([{
     faceIndex: 0,

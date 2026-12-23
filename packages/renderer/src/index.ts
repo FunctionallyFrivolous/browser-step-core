@@ -1124,7 +1124,7 @@ function syncHiddenStyleLine(group: THREE.Group, primary: LineSegments2): void {
     return;
   }
 
-  group.userData.edgeStyleVisibilityViewKey = undefined;
+  if (!existing) group.userData.edgeStyleVisibilityViewKey = undefined;
   primaryMaterial.uniforms.edgeDepthBiasWidthScale.value = 1;
   const line = existing ?? new LineSegments2(
     primary.geometry.clone(),
@@ -1696,12 +1696,13 @@ export function renderSceneWithDepthPrepass(
   camera: THREE.Camera,
   geometryGroup?: THREE.Group,
   clearPrepassDepth = false,
+  updateStyledEdges = true,
 ): void {
   const hasSplitEdgeStyles = geometryGroup?.children.some((object) =>
     object.userData.isHiddenStyleLine === true,
   ) ?? false;
   if (hasSplitEdgeStyles && geometryGroup) {
-    renderSceneWithSplitEdgeStyles(renderer, scene, camera, geometryGroup);
+    renderSceneWithSplitEdgeStyles(renderer, scene, camera, geometryGroup, updateStyledEdges);
     return;
   }
 
@@ -1759,7 +1760,25 @@ export function renderSceneWithDepthPrepass(
   renderer.render(scene, camera);
 }
 
-function updateSplitEdgeStyleGeometry(group: THREE.Group, camera: THREE.Camera): void {
+function updateSplitEdgeStyleGeometry(
+  group: THREE.Group,
+  camera: THREE.Camera,
+  allowUpdate: boolean,
+): boolean {
+  if (!allowUpdate) {
+    for (const primary of getPrimaryEdgeLines(group)) {
+      if (!primary.userData.isEdgeVisibilitySplit) continue;
+      const hiddenLine = primary.userData.hiddenStyleLine as LineSegments2 | undefined;
+      const edgePositions = primary.userData.edgePolylinePositions as Float32Array | undefined;
+      if (!hiddenLine || !edgePositions) continue;
+      setEdgeLinePositions(primary, createLineSegmentsFromPolyline(edgePositions));
+      setEdgeLinePositions(hiddenLine, createLineSegmentsFromPolyline(edgePositions));
+      primary.userData.isEdgeVisibilitySplit = false;
+    }
+    group.userData.edgeStyleVisibilityViewKey = undefined;
+    return false;
+  }
+
   group.updateWorldMatrix(true, true);
   camera.updateWorldMatrix(true, false);
   const faces: THREE.Mesh[] = [];
@@ -1787,7 +1806,7 @@ function updateSplitEdgeStyleGeometry(group: THREE.Group, camera: THREE.Camera):
       ];
     }),
   ]);
-  if (viewKey === group.userData.edgeStyleVisibilityViewKey) return;
+  if (viewKey === group.userData.edgeStyleVisibilityViewKey) return true;
 
   const visibility = new OutlineVisibility(faces, camera, group);
   for (const primary of getPrimaryEdgeLines(group)) {
@@ -1847,6 +1866,7 @@ function updateSplitEdgeStyleGeometry(group: THREE.Group, camera: THREE.Camera):
     primary.userData.isEdgeVisibilitySplit = true;
   }
   group.userData.edgeStyleVisibilityViewKey = viewKey;
+  return true;
 }
 
 function renderSceneWithSplitEdgeStyles(
@@ -1854,8 +1874,13 @@ function renderSceneWithSplitEdgeStyles(
   scene: THREE.Scene,
   camera: THREE.Camera,
   group: THREE.Group,
+  allowVisibilityUpdate: boolean,
 ): void {
-  updateSplitEdgeStyleGeometry(group, camera);
+  const visibilityIsCurrent = updateSplitEdgeStyleGeometry(
+    group,
+    camera,
+    allowVisibilityUpdate,
+  );
   const visibility = new Map<THREE.Object3D, boolean>();
   const depthWrites = new Map<THREE.Material, boolean>();
   const depthTests = new Map<THREE.Material, boolean>();
@@ -1949,7 +1974,7 @@ function renderSceneWithSplitEdgeStyles(
 
     setLineVisibility((object) => object.userData.isHiddenStyleLine === true);
     setLineDepthWrites(false);
-    disableSplitLineDepthTests();
+    if (visibilityIsCurrent) disableSplitLineDepthTests();
     renderer.render(scene, camera);
 
     setLineVisibility((object) => object.userData.isHiddenStyleLine !== true &&
@@ -1976,6 +2001,7 @@ export function renderSceneWithOutlines(
   geometryGroup: THREE.Group | undefined,
   renderOutlines: () => void,
   clearPrepassDepth = false,
+  updateStyledEdges = true,
 ): void {
   const cameraLayers = camera.layers.mask;
   const hasSplitEdgeStyles = geometryGroup?.children.some((object) =>
@@ -1984,7 +2010,14 @@ export function renderSceneWithOutlines(
   try {
     camera.layers.disable(SELECTION_HIGHLIGHT_LAYER);
     camera.layers.disable(EDGE_SELECTION_HIGHLIGHT_LAYER);
-    renderSceneWithDepthPrepass(renderer, scene, camera, geometryGroup, clearPrepassDepth);
+    renderSceneWithDepthPrepass(
+      renderer,
+      scene,
+      camera,
+      geometryGroup,
+      clearPrepassDepth,
+      updateStyledEdges,
+    );
     renderOutlines();
 
     if (!geometryGroup?.visible || geometryGroup.userData.appearanceEditing || !geometryGroup.children.some(
@@ -2106,6 +2139,7 @@ export function createStepRenderer(
   let selectedFaceIndices: readonly number[] = [];
   let selectedEdgeIndices: readonly number[] = [];
   let edgeThickness = 1;
+  let previousDrawCameraKey = "";
   const edgeDepthBias = { value: DEFAULT_EDGE_DEPTH_BIAS };
   const outlineDepthBias = { value: DEFAULT_OUTLINE_DEPTH_BIAS };
   silhouettePass.setEdgeDepthBias(outlineDepthBias);
@@ -2159,7 +2193,7 @@ export function createStepRenderer(
     onViewChange(getCameraViewState(camera, controls.target));
   };
 
-  const render = (transparent = false, lineScale = 1) => {
+  const render = (transparent = false, lineScale = 1, updateStyledEdges = true) => {
     renderWithSelectionColors(geometryGroup, () => {
       const size = renderer.getSize(new THREE.Vector2());
       outlineLines.update(camera, size.x, size.y);
@@ -2167,7 +2201,7 @@ export function createStepRenderer(
       try {
         renderSceneWithOutlines(renderer, scene, camera, geometryGroup, () => {
           silhouettePass.render(renderer, camera, renderer.getPixelRatio() * outlineScale, lineScale * outlineScale, 1 / outlineScale, false);
-        }, transparent);
+        }, transparent, updateStyledEdges);
       } finally {
         outlineLines.detach();
       }
@@ -2176,8 +2210,15 @@ export function createStepRenderer(
 
   const draw = () => {
     controls.update();
+    camera.updateWorldMatrix(true, false);
+    const cameraKey = JSON.stringify([
+      camera.matrixWorld.elements,
+      camera.projectionMatrix.elements,
+    ]);
+    const updateStyledEdges = previousDrawCameraKey === cameraKey;
+    previousDrawCameraKey = cameraKey;
     onViewChange(getCameraViewState(camera, controls.target));
-    render();
+    render(false, 1, updateStyledEdges);
     animationFrame = window.requestAnimationFrame(draw);
   };
 
