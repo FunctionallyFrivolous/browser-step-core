@@ -80,7 +80,7 @@ label {
   top: 8px;
   right: 8px;
   display: grid;
-  grid-template-columns: auto auto auto;
+  grid-template-columns: auto auto;
   gap: 4px;
   pointer-events: none;
 }
@@ -134,8 +134,8 @@ label {
 .selection-overlay-edge-style,
 .selection-overlay-edge-style-indicator {
   box-sizing: border-box;
-  width: 26px;
-  height: 26px;
+  width: 42px;
+  height: 42px;
   padding: 0;
   border: 1px solid #777;
   border-radius: 3px;
@@ -158,8 +158,8 @@ label {
 }
 
 .selection-overlay-edge-style-indicator {
-  grid-column: 3;
-  grid-row: 1;
+  grid-column: 2;
+  grid-row: 2;
 }
 
 .selection-overlay-button img {

@@ -118,7 +118,7 @@ export function createSelectionOverlay(
       item.control.disabled = !modelLoaded;
       item.control.setAttribute("aria-pressed", String(item.style === edgeVisibilityStyle));
     }
-    edgeStyleIndicator.hidden = scope !== "edge" || expanded || edgeVisibilityStyle === "both";
+    edgeStyleIndicator.hidden = edgeVisibilityStyle === "both" || (expanded && scope === "edge");
     edgeStyleIndicator.setAttribute("data-style", edgeVisibilityStyle);
   }
 

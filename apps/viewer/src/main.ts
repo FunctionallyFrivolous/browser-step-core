@@ -638,9 +638,6 @@ hideBodiesButton.addEventListener("click", () => recordVisibility(() => {
 }));
 
 function changeSelectionScope(scope: SelectionScope): void {
-  if (scope !== "edge" && edgeVisibilityStyle !== "both") {
-    setEdgeVisibilityStyle("both");
-  }
   if (selectedEdgeGroup === "outline" || selectedEdgeGroup === "silhouette") clearSelection();
   else if (selectedEdgeGroup) {
     selectedEdgeGroup = undefined;
@@ -754,9 +751,6 @@ function selectEdgeGroup(group: EdgeGroup): void {
   const targetEdges = renderer.getEdgeIndicesForFaces(targetFaces);
   setSnapViewMode(false);
   clearSelection();
-  if ((group === "outline" || group === "silhouette") && edgeVisibilityStyle !== "both") {
-    setEdgeVisibilityStyle("both");
-  }
   selectedEdgeGroup = group;
   selectionOverlay.setGroup(group);
   if (group === "outline" || group === "silhouette") {
