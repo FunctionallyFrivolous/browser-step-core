@@ -589,6 +589,107 @@ test("keeps visible and hidden styles independent per edge and restores them", (
   disposeGroup(group);
 });
 
+test("classifies differing edge styles along the edge centerline, not across its width", () => {
+  const group = createGeometryGroup([{
+    faceIndex: 0,
+    bodyIndex: 0,
+    positions: new Float32Array([
+      -1, 0, 2, 1, 0, 2, 0, 1, 2,
+    ]),
+    indices: new Uint32Array([0, 1, 2]),
+    edges: [{
+      edgeIndex: 9,
+      positions: new Float32Array([-0.5, -0.05, 0, 0.5, -0.05, 0]),
+    }, {
+      edgeIndex: 10,
+      positions: new Float32Array([-1, 0, 2, 1, 0, 2]),
+    }],
+  }]);
+  const primary = group.children.find((child) =>
+    child.userData.isTopologicalEdgeLine && child.userData.edgeIndex === 9);
+  const incidentPrimary = group.children.find((child) =>
+    child.userData.isTopologicalEdgeLine && child.userData.edgeIndex === 10);
+  setGeometryGroupEdgeColor(group, 0xff0000, [], [9, 10], "hidden");
+  setGeometryGroupEdgeThickness(group, 8, [], [9, 10], "hidden");
+  const hidden = primary.userData.hiddenStyleLine;
+
+  const camera = new THREE.OrthographicCamera(-2, 2, 2, -2, 0.1, 100);
+  camera.position.z = 10;
+  camera.lookAt(0, 0, 0);
+  camera.updateMatrixWorld();
+  const scene = new THREE.Scene();
+  scene.add(group);
+  const styledPasses = [];
+  renderSceneWithDepthPrepass({
+    clear() {},
+    render() {
+      if (primary.visible || hidden.visible) {
+        styledPasses.push([
+          primary.visible,
+          hidden.visible,
+          primary.material.depthTest,
+          hidden.material.depthTest,
+        ]);
+      }
+    },
+  }, scene, camera, group);
+
+  assert.equal(primary.geometry.instanceCount, 1);
+  assert.equal(hidden.geometry.instanceCount, 0);
+  assert.equal(incidentPrimary.geometry.instanceCount, 1);
+  assert.equal(incidentPrimary.userData.hiddenStyleLine.geometry.instanceCount, 0);
+  assert.equal(group.userData.topologicalEdges.get(10).incidentTriangles.length, 1);
+  assert.deepEqual(styledPasses, [
+    [false, true, false, false],
+    [true, false, false, false],
+  ]);
+  assert.equal(primary.material.depthTest, true);
+  assert.equal(hidden.material.depthTest, true);
+  setGeometryGroupEdgeColor(group, 0x000000, [], [9], "hidden");
+  setGeometryGroupEdgeThickness(group, 1, [], [9], "hidden");
+  assert.equal(primary.geometry.instanceCount, 1);
+  assert.equal(primary.userData.hiddenStyleLine, undefined);
+  disposeGroup(group);
+});
+
+test("keeps legitimate hidden and visible style transitions along the edge", () => {
+  const group = createGeometryGroup([{
+    faceIndex: 0,
+    bodyIndex: 0,
+    positions: new Float32Array([
+      -0.5, -1, 2, 0.5, -1, 2, 0, 1, 2,
+    ]),
+    indices: new Uint32Array([0, 1, 2]),
+    edges: [{
+      edgeIndex: 9,
+      positions: new Float32Array([-1, 0, 0, 1, 0, 0]),
+    }],
+  }]);
+  const primary = group.children.find((child) =>
+    child.userData.isTopologicalEdgeLine && child.userData.edgeIndex === 9);
+  setGeometryGroupEdgeColor(group, 0xff0000, [], [9], "hidden");
+
+  const camera = new THREE.OrthographicCamera(-2, 2, 2, -2, 0.1, 100);
+  camera.position.z = 10;
+  camera.lookAt(0, 0, 0);
+  camera.updateMatrixWorld();
+  const scene = new THREE.Scene();
+  scene.add(group);
+  renderSceneWithDepthPrepass({
+    clear() {},
+    render() {},
+  }, scene, camera, group);
+
+  const hidden = primary.userData.hiddenStyleLine;
+  assert.equal(primary.geometry.instanceCount, 2);
+  assert.equal(hidden.geometry.instanceCount, 1);
+  const start = hidden.geometry.attributes.instanceStart;
+  const end = hidden.geometry.attributes.instanceEnd;
+  assert.ok(Math.abs(start.getX(0) + 0.25) < 1e-5);
+  assert.ok(Math.abs(end.getX(0) - 0.25) < 1e-5);
+  disposeGroup(group);
+});
+
 test("restores face selection highlight thickness with edge appearance history", () => {
   const group = createGeometryGroup([{
     faceIndex: 4,

@@ -12,6 +12,7 @@ import {
 } from "./edge-depth-bias.ts";
 import { BodySilhouettePass, type BodyOutlineStyle } from "./body-silhouette.ts";
 import { BodyOutlineLines } from "./body-outline-lines.ts";
+import { OutlineVisibility, type OutlineTriangle } from "./outline-visibility.ts";
 import { capturePng, pngOutlineScale } from "./png.ts";
 import type { CameraProjection, StyleState, ViewState } from "@browser-step/core";
 
@@ -73,6 +74,7 @@ interface TopologicalEdge {
   positions: Float32Array;
   faceIndices: number[];
   bodyIndex: number;
+  incidentTriangles: OutlineTriangle[];
 }
 
 export function getCameraViewState(
@@ -337,7 +339,7 @@ function createFaceBoundaryEdges(mesh: TriangleMesh): BoundaryEdge[] {
 
 function getBoundaryEdgeKey(
   mesh: TriangleMesh,
-  edge: BoundaryEdge,
+  edge: Pick<BoundaryEdge, "start" | "end">,
 ): string {
   const coordinates = [edge.start, edge.end].map((vertex) => {
     const offset = vertex * 3;
@@ -430,6 +432,7 @@ function getTopologicalEdges(meshes: TriangleMesh[]): Map<number, TopologicalEdg
           positions: edge.positions,
           faceIndices: [mesh.faceIndex],
           bodyIndex: mesh.bodyIndex ?? mesh.faceIndex,
+          incidentTriangles: [],
         });
       }
     }
@@ -452,7 +455,36 @@ function createLineSegmentsFromPolyline(positions: Float32Array): number[] {
   return segments;
 }
 
-function getTopologicalEdgeKeys(edge: TopologicalEdge): string[] {
+function setEdgeLinePositions(
+  line: LineSegments2,
+  positions: number[],
+  distances?: number[],
+): void {
+  const geometry = new LineSegmentsGeometry().setPositions(positions);
+  if (distances) {
+    const distanceBuffer = new THREE.InstancedInterleavedBuffer(
+      new Float32Array(distances),
+      2,
+      1,
+    );
+    geometry.setAttribute(
+      "instanceDistanceStart",
+      new THREE.InterleavedBufferAttribute(distanceBuffer, 1, 0),
+    );
+    geometry.setAttribute(
+      "instanceDistanceEnd",
+      new THREE.InterleavedBufferAttribute(distanceBuffer, 1, 1),
+    );
+  }
+  const previous = line.geometry;
+  line.geometry = geometry;
+  if (!distances && (line.material as LineMaterial).dashed) {
+    line.computeLineDistances();
+  }
+  previous.dispose();
+}
+
+function getTopologicalEdgeKeys(edge: Pick<TopologicalEdge, "positions">): string[] {
   const keys: string[] = [];
   for (let offset = 0; offset + 5 < edge.positions.length; offset += 3) {
     const coordinates = [offset, offset + 3].map((pointOffset) =>
@@ -466,6 +498,40 @@ function getTopologicalEdgeKeys(edge: TopologicalEdge): string[] {
     keys.push(coordinates.join(":"));
   }
   return keys;
+}
+
+function addTopologicalEdgeIncidentTriangles(
+  mesh: TriangleMesh,
+  face: THREE.Mesh,
+  edges: Map<number, TopologicalEdge>,
+): void {
+  const triangles = new Map<string, number[]>();
+  const addTriangleEdge = (start: number, end: number, index: number) => {
+    const key = getBoundaryEdgeKey(mesh, { start, end });
+    const incident = triangles.get(key) ?? [];
+    incident.push(index);
+    triangles.set(key, incident);
+  };
+  for (let index = 0; index + 2 < mesh.indices.length; index += 3) {
+    const [first, second, third] = [
+      mesh.indices[index], mesh.indices[index + 1], mesh.indices[index + 2],
+    ];
+    addTriangleEdge(first, second, index);
+    addTriangleEdge(second, third, index);
+    addTriangleEdge(third, first, index);
+  }
+  for (const edge of mesh.edges ?? []) {
+    const topologicalEdge = edges.get(edge.edgeIndex);
+    if (!topologicalEdge) continue;
+    for (const key of getTopologicalEdgeKeys(edge)) {
+      for (const index of triangles.get(key) ?? []) {
+        if (!topologicalEdge.incidentTriangles.some((triangle) =>
+          triangle.face === face && triangle.index === index)) {
+          topologicalEdge.incidentTriangles.push({ face, index });
+        }
+      }
+    }
+  }
 }
 
 function updateEdgeVisibility(
@@ -545,6 +611,7 @@ export function createGeometryGroup(
     object.userData.bodyIndex = bodyIndex;
     object.renderOrder = 1;
     group.add(object);
+    addTopologicalEdgeIncidentTriangles(mesh, object, topologicalEdges);
 
     for (const [isSmooth, geometry] of createFaceBoundaryGeometries(
       mesh,
@@ -601,6 +668,7 @@ export function createGeometryGroup(
       line.userData.isTopologicalEdgeLine = true;
       line.userData.edgeIndices = [edge.edgeIndex];
       line.userData.edgeIndex = edge.edgeIndex;
+      line.userData.edgePolylinePositions = edge.positions;
       line.userData.faceIndices = edge.faceIndices;
       line.userData.bodyIndex = edge.bodyIndex;
       line.userData.isSmoothEdge = getTopologicalEdgeKeys(edge)
@@ -1042,6 +1110,11 @@ function syncHiddenStyleLine(group: THREE.Group, primary: LineSegments2): void {
   const existing = primary.userData.hiddenStyleLine as LineSegments2 | undefined;
   if (edgeStyleMatches(hiddenStyle, visibleStyle)) {
     primaryMaterial.uniforms.edgeDepthBiasWidthScale.value = 1;
+    if (primary.userData.isEdgeVisibilitySplit) {
+      const positions = primary.userData.edgePolylinePositions as Float32Array;
+      setEdgeLinePositions(primary, createLineSegmentsFromPolyline(positions));
+      delete primary.userData.isEdgeVisibilitySplit;
+    }
     if (existing) {
       group.remove(existing);
       existing.geometry.dispose();
@@ -1051,6 +1124,7 @@ function syncHiddenStyleLine(group: THREE.Group, primary: LineSegments2): void {
     return;
   }
 
+  group.userData.edgeStyleVisibilityViewKey = undefined;
   primaryMaterial.uniforms.edgeDepthBiasWidthScale.value = 1;
   const line = existing ?? new LineSegments2(
     primary.geometry.clone(),
@@ -1685,14 +1759,106 @@ export function renderSceneWithDepthPrepass(
   renderer.render(scene, camera);
 }
 
+function updateSplitEdgeStyleGeometry(group: THREE.Group, camera: THREE.Camera): void {
+  group.updateWorldMatrix(true, true);
+  camera.updateWorldMatrix(true, false);
+  const faces: THREE.Mesh[] = [];
+  group.traverse((object) => {
+    if (!(object instanceof THREE.Mesh) || object.userData.isEdgeLine ||
+        object.userData.isBodyHidden || !object.visible) return;
+    for (let parent: THREE.Object3D | null = object.parent; parent && parent !== group; parent = parent.parent) {
+      if (!parent.visible) return;
+    }
+    faces.push(object);
+  });
+  const viewKey = JSON.stringify([
+    camera.matrixWorld.elements,
+    camera.projectionMatrix.elements,
+    group.matrixWorld.elements,
+    faces.map((face) => {
+      const positions = face.geometry.getAttribute("position");
+      return [
+        face.uuid,
+        face.geometry.uuid,
+        positions instanceof THREE.InterleavedBufferAttribute
+          ? positions.data.version
+          : positions?.version,
+        face.geometry.getIndex()?.version,
+      ];
+    }),
+  ]);
+  if (viewKey === group.userData.edgeStyleVisibilityViewKey) return;
+
+  const visibility = new OutlineVisibility(faces, camera, group);
+  for (const primary of getPrimaryEdgeLines(group)) {
+    const hiddenLine = primary.userData.hiddenStyleLine as LineSegments2 | undefined;
+    const edgePositions = primary.userData.edgePolylinePositions as Float32Array | undefined;
+    if (!hiddenLine || !edgePositions) continue;
+
+    const visiblePositions: number[] = [];
+    const visibleDistances: number[] = [];
+    const hiddenPositions: number[] = [];
+    const hiddenDistances: number[] = [];
+    let pathDistance = 0;
+    const topologicalEdges = group.userData.topologicalEdges as Map<number, TopologicalEdge>;
+    const incident = topologicalEdges.get(primary.userData.edgeIndex)?.incidentTriangles ?? [];
+    const appendInterval = (
+      positions: number[],
+      distances: number[],
+      start: THREE.Vector3,
+      end: THREE.Vector3,
+      segmentDistance: number,
+      intervalStart: number,
+      intervalEnd: number,
+    ) => {
+      if (intervalEnd - intervalStart <= 1e-8) return;
+      const first = start.clone().lerp(end, intervalStart);
+      const last = start.clone().lerp(end, intervalEnd);
+      positions.push(first.x, first.y, first.z, last.x, last.y, last.z);
+      distances.push(
+        pathDistance + segmentDistance * intervalStart,
+        pathDistance + segmentDistance * intervalEnd,
+      );
+    };
+
+    for (let offset = 0; offset + 5 < edgePositions.length; offset += 3) {
+      const start = new THREE.Vector3().fromArray(edgePositions, offset);
+      const end = new THREE.Vector3().fromArray(edgePositions, offset + 3);
+      const segmentDistance = start.distanceTo(end);
+      const intervals = visibility.visibleIntervals(start, end, incident);
+      let cursor = 0;
+      for (const [intervalStart, intervalEnd] of intervals) {
+        appendInterval(
+          hiddenPositions, hiddenDistances, start, end, segmentDistance, cursor, intervalStart,
+        );
+        appendInterval(
+          visiblePositions, visibleDistances, start, end, segmentDistance, intervalStart, intervalEnd,
+        );
+        cursor = Math.max(cursor, intervalEnd);
+      }
+      appendInterval(
+        hiddenPositions, hiddenDistances, start, end, segmentDistance, cursor, 1,
+      );
+      pathDistance += segmentDistance;
+    }
+
+    setEdgeLinePositions(primary, visiblePositions, visibleDistances);
+    setEdgeLinePositions(hiddenLine, hiddenPositions, hiddenDistances);
+    primary.userData.isEdgeVisibilitySplit = true;
+  }
+  group.userData.edgeStyleVisibilityViewKey = viewKey;
+}
+
 function renderSceneWithSplitEdgeStyles(
   renderer: Pick<THREE.WebGLRenderer, "clear" | "render">,
   scene: THREE.Scene,
   camera: THREE.Camera,
   group: THREE.Group,
 ): void {
+  updateSplitEdgeStyleGeometry(group, camera);
   const visibility = new Map<THREE.Object3D, boolean>();
   const depthWrites = new Map<THREE.Material, boolean>();
+  const depthTests = new Map<THREE.Material, boolean>();
   const background = scene.background;
   const setLineVisibility = (predicate: (object: THREE.Object3D) => boolean) => {
     group.traverse((object) => {
@@ -1714,6 +1880,18 @@ function renderSceneWithSplitEdgeStyles(
       const material = object.material as LineMaterial;
       if (!depthWrites.has(material)) depthWrites.set(material, material.depthWrite);
       material.depthWrite = enabled;
+    });
+  };
+  const disableSplitLineDepthTests = () => {
+    group.traverse((object) => {
+      if (!object.userData.isHiddenStyleLine && !object.userData.hiddenStyleLine) return;
+      const materials = object instanceof LineSegments2
+        ? [object.material as LineMaterial]
+        : [];
+      for (const material of materials) {
+        if (!depthTests.has(material)) depthTests.set(material, material.depthTest);
+        material.depthTest = false;
+      }
     });
   };
   const setFaceMaterialsForDepth = () => {
@@ -1771,6 +1949,7 @@ function renderSceneWithSplitEdgeStyles(
 
     setLineVisibility((object) => object.userData.isHiddenStyleLine === true);
     setLineDepthWrites(false);
+    disableSplitLineDepthTests();
     renderer.render(scene, camera);
 
     setLineVisibility((object) => object.userData.isHiddenStyleLine !== true &&
@@ -1781,6 +1960,7 @@ function renderSceneWithSplitEdgeStyles(
     camera.layers.mask = cameraLayers;
     for (const [object, visible] of visibility) object.visible = visible;
     for (const [material, depthWrite] of depthWrites) material.depthWrite = depthWrite;
+    for (const [material, depthTest] of depthTests) material.depthTest = depthTest;
     for (const [material, state] of materialStates) {
       material.colorWrite = state.colorWrite;
       material.depthWrite = state.depthWrite;
