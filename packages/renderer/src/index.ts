@@ -49,17 +49,20 @@ export function createCameraControls(
   camera: THREE.Camera,
   domElement: HTMLElement | null,
   mode: OrbitMode,
+  onChange: () => void = () => {},
 ): CameraControls {
   if (mode === "free") {
     camera.up.set(0, 1, 0).applyQuaternion(camera.quaternion).normalize();
     const controls = new TrackballControls(camera, domElement);
     controls.dynamicDampingFactor = 0.5;
+    controls.addEventListener("change", onChange);
     return controls;
   }
 
   const controls = new OrbitControls(camera, domElement);
   controls.enableDamping = true;
   controls.dampingFactor = 0.3;
+  controls.addEventListener("change", onChange);
   return controls;
 }
 
@@ -2130,10 +2133,15 @@ export function createStepRenderer(
   scene.add(light);
 
   let orbitMode: OrbitMode = "constrained";
+  let cameraChangedSinceDraw = false;
+  const handleCameraChange = () => {
+    cameraChangedSinceDraw = true;
+  };
   let controls: CameraControls = createCameraControls(
     camera,
     renderer.domElement,
     orbitMode,
+    handleCameraChange,
   );
   let geometryGroup: THREE.Group | undefined;
   let appearanceEditing = false;
@@ -2142,7 +2150,6 @@ export function createStepRenderer(
   let selectedFaceIndices: readonly number[] = [];
   let selectedEdgeIndices: readonly number[] = [];
   let edgeThickness = 1;
-  let previousDrawCameraKey = "";
   const edgeDepthBias = { value: DEFAULT_EDGE_DEPTH_BIAS };
   const outlineDepthBias = { value: DEFAULT_OUTLINE_DEPTH_BIAS };
   silhouettePass.setEdgeDepthBias(outlineDepthBias);
@@ -2213,13 +2220,8 @@ export function createStepRenderer(
 
   const draw = () => {
     controls.update();
-    camera.updateWorldMatrix(true, false);
-    const cameraKey = JSON.stringify([
-      camera.matrixWorld.elements,
-      camera.projectionMatrix.elements,
-    ]);
-    const updateStyledEdges = previousDrawCameraKey === cameraKey;
-    previousDrawCameraKey = cameraKey;
+    const updateStyledEdges = !cameraChangedSinceDraw;
+    cameraChangedSinceDraw = false;
     onViewChange(getCameraViewState(camera, controls.target));
     render(false, 1, updateStyledEdges);
     animationFrame = window.requestAnimationFrame(draw);
@@ -2260,7 +2262,7 @@ export function createStepRenderer(
     const nextCamera = switchCameraProjection(camera, target, projection, aspect);
     controls.dispose();
     camera = nextCamera;
-    controls = createCameraControls(camera, renderer.domElement, orbitMode);
+    controls = createCameraControls(camera, renderer.domElement, orbitMode, handleCameraChange);
     controls.target.copy(target);
     controls.update();
     onViewChange(getCameraViewState(camera, controls.target));
@@ -2272,7 +2274,7 @@ export function createStepRenderer(
     const target = controls.target.clone();
     controls.dispose();
     orbitMode = mode;
-    controls = createCameraControls(camera, renderer.domElement, orbitMode);
+    controls = createCameraControls(camera, renderer.domElement, orbitMode, handleCameraChange);
     controls.target.copy(target);
     controls.update();
     onViewChange(getCameraViewState(camera, controls.target));
@@ -2281,7 +2283,7 @@ export function createStepRenderer(
   const setViewState = (state: ViewState) => {
     controls.dispose();
     camera = createCameraFromViewState(state, aspect);
-    controls = createCameraControls(camera, renderer.domElement, orbitMode);
+    controls = createCameraControls(camera, renderer.domElement, orbitMode, handleCameraChange);
     controls.target.fromArray(state.target);
     controls.update();
   };

@@ -83,15 +83,30 @@ test("aligns a view to either side of a plane without changing its framing", () 
 
 test("creates constrained and free orbit camera controls", () => {
   const camera = new THREE.PerspectiveCamera();
-  const constrained = createCameraControls(camera, null, "constrained");
+  camera.position.set(0, 0, 10);
+  let changed = false;
+  const onChange = () => { changed = true; };
+  const constrained = createCameraControls(camera, null, "constrained", onChange);
   assert.ok(constrained instanceof OrbitControls);
   assert.equal(constrained.enableDamping, true);
   assert.equal(constrained.dampingFactor, 0.3);
+  constrained.rotateLeft(0.1);
+  assert.equal(changed, true);
+  let settleFrames = 0;
+  while (changed && settleFrames < 60) {
+    changed = false;
+    constrained.update();
+    settleFrames++;
+  }
+  assert.ok(settleFrames < 60);
 
-  const free = createCameraControls(camera, null, "free");
+  changed = false;
+  const free = createCameraControls(camera, null, "free", onChange);
   assert.ok(free instanceof TrackballControls);
   assert.equal(free.staticMoving, false);
   assert.equal(free.dynamicDampingFactor, 0.5);
+  free.dispatchEvent({ type: "change" });
+  assert.equal(changed, true);
 });
 
 test("free orbit preserves the view and rotates in both directions after constrained orbit", () => {
