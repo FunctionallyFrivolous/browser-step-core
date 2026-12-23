@@ -28,14 +28,17 @@ function setup() {
     groups.push(group);
     overlay.setGroup(group);
   }, (style) => edgeStyles.push(style), bodyAction);
-  const [scopeOptions, primary, options] = overlay.element.children;
+  const [scopeOptions, primary, options, edgeStyleIndicator] = overlay.element.children;
   const find = (label) => [...scopeOptions.children, ...options.children]
     .find((button) => button.attributes["aria-label"] === label);
-  return { overlay, primary, scopeOptions, options, bodyAction, find, scopes, groups, edgeStyles };
+  return {
+    overlay, primary, scopeOptions, options, bodyAction, edgeStyleIndicator,
+    find, scopes, groups, edgeStyles,
+  };
 }
 
 test("scope menu starts collapsed and updates primary and available options", () => {
-  const { primary, scopeOptions, options, bodyAction, find, scopes } = setup();
+  const { primary, scopeOptions, options, bodyAction, edgeStyleIndicator, find, scopes } = setup();
   assert.equal(primary.attributes["aria-label"], "Body Select");
   assert.equal(primary.attributes["aria-expanded"], "false");
   assert.equal(primary.attributes["data-active"], "true");
@@ -51,7 +54,8 @@ test("scope menu starts collapsed and updates primary and available options", ()
   assert.equal(find("Face Select").hidden, false);
   assert.equal(find("Outline Select").hidden, true);
   assert.equal(find("Silhouette Edge Group Select").hidden, true);
-  assert.equal(find("Edit Both Lines").hidden, true);
+  assert.equal(find("Edit Visible Lines").hidden, true);
+  assert.equal(find("Edit Hidden Lines").hidden, true);
   assert.equal(bodyAction.hidden, false);
   assert.equal(find("Tangent Face Select").hidden, true);
   find("Face Select").click();
@@ -63,23 +67,54 @@ test("scope menu starts collapsed and updates primary and available options", ()
   assert.equal(find("Outline Select").hidden, true);
   assert.equal(find("Silhouette Edge Group Select").hidden, true);
   assert.equal(bodyAction.hidden, true);
+  assert.equal(find("Edit Visible Lines").hidden, true);
+  assert.equal(edgeStyleIndicator.hidden, true);
   assert.equal(find("Tangent Face Select").hidden, false);
   primary.click();
   assert.equal(scopeOptions.hidden, true);
   assert.equal(options.hidden, true);
 });
 
-test("tangent state persists across scopes and edge group buttons reflect selection and loading", () => {
-  const { overlay, find, groups, edgeStyles } = setup();
+test("edge style buttons toggle their scope and retain a collapsed status indicator", () => {
+  const { overlay, primary, find, groups, edgeStyles, edgeStyleIndicator } = setup();
   assert.equal(find("Outline Select").disabled, true);
   overlay.setModelLoaded(true);
   assert.equal(find("Outline Select").disabled, false);
+  overlay.setScope("edge");
+  assert.equal(find("Edit Visible Lines").hidden, false);
+  assert.equal(find("Edit Hidden Lines").hidden, false);
+  assert.equal(edgeStyleIndicator.hidden, true);
+  find("Edit Hidden Lines").click();
+  assert.deepEqual(edgeStyles, ["hidden"]);
+  assert.equal(find("Edit Hidden Lines").attributes["aria-pressed"], "true");
+  assert.equal(edgeStyleIndicator.hidden, false);
+  assert.equal(edgeStyleIndicator.attributes["data-style"], "hidden");
+
+  primary.click();
+  assert.equal(edgeStyleIndicator.hidden, true);
+  assert.equal(find("Edit Hidden Lines").hidden, false);
+  primary.click();
+  assert.equal(edgeStyleIndicator.hidden, false);
+  primary.click();
+  assert.equal(edgeStyleIndicator.hidden, true);
+  find("Edit Hidden Lines").click();
+  assert.deepEqual(edgeStyles, ["hidden", "both"]);
+  assert.equal(find("Edit Hidden Lines").attributes["aria-pressed"], "false");
+  assert.equal(edgeStyleIndicator.hidden, true);
+
+  find("Edit Visible Lines").click();
+  assert.deepEqual(edgeStyles, ["hidden", "both", "visible"]);
+  assert.equal(find("Edit Visible Lines").attributes["aria-pressed"], "true");
+  find("Edit Visible Lines").click();
+  assert.deepEqual(edgeStyles, ["hidden", "both", "visible", "both"]);
+
   find("Outline Select").click();
   assert.deepEqual(groups, ["outline"]);
   assert.equal(find("Outline Select").attributes["aria-pressed"], "true");
   overlay.setGroup(undefined);
   assert.equal(find("Outline Select").attributes["aria-pressed"], "false");
   overlay.setScope("face");
+  assert.equal(find("Edit Hidden Lines").hidden, true);
   find("Tangent Face Select").click();
   assert.equal(overlay.tangent, true);
   assert.equal(find("Tangent Face Select").attributes["aria-pressed"], "true");
@@ -91,11 +126,6 @@ test("tangent state persists across scopes and edge group buttons reflect select
   assert.equal(find("Tangent Edge Select").attributes["aria-pressed"], "true");
   assert.equal(find("Hard Edges Group Select").hidden, false);
   assert.equal(find("Soft Edges Group Select").hidden, false);
-  assert.equal(find("Edit Both Lines").hidden, false);
-  assert.equal(find("Edit Both Lines").attributes["aria-pressed"], "true");
-  find("Edit Hidden Lines").click();
-  assert.deepEqual(edgeStyles, ["hidden"]);
-  assert.equal(find("Edit Hidden Lines").attributes["aria-pressed"], "true");
   find("Tangent Edge Select").click();
   assert.equal(overlay.tangent, false);
   find("Soft Edges Group Select").click();

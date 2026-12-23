@@ -76,23 +76,26 @@ export function createSelectionOverlay(
     return { ...item, control };
   });
   const edgeStyleButtons = ([
-    ["both", "Edit Both Lines"],
     ["visible", "Edit Visible Lines"],
     ["hidden", "Edit Hidden Lines"],
   ] as const).map(([style, label]) => {
     const control = document.createElement("button");
     control.type = "button";
     control.className = "selection-overlay-edge-style";
-    control.textContent = label;
     control.setAttribute("aria-label", label);
+    control.setAttribute("title", label);
+    control.setAttribute("data-style", style);
     control.addEventListener("click", () => {
-      edgeVisibilityStyle = style;
-      onEdgeVisibilityStyle(style);
+      edgeVisibilityStyle = edgeVisibilityStyle === style ? "both" : style;
+      onEdgeVisibilityStyle(edgeVisibilityStyle);
       render();
     });
     additionalOptions.append(control);
     return { style, control };
   });
+  const edgeStyleIndicator = document.createElement("span");
+  edgeStyleIndicator.className = "selection-overlay-edge-style-indicator";
+  edgeStyleIndicator.setAttribute("aria-hidden", "true");
 
   function render(): void {
     const current = scopes.find((item) => item.scope === scope)!;
@@ -115,6 +118,8 @@ export function createSelectionOverlay(
       item.control.disabled = !modelLoaded;
       item.control.setAttribute("aria-pressed", String(item.style === edgeVisibilityStyle));
     }
+    edgeStyleIndicator.hidden = scope !== "edge" || expanded || edgeVisibilityStyle === "both";
+    edgeStyleIndicator.setAttribute("data-style", edgeVisibilityStyle);
   }
 
   primary.addEventListener("click", () => {
@@ -122,6 +127,7 @@ export function createSelectionOverlay(
     render();
   });
   element.append(scopeOptions, primary, additionalOptions);
+  element.append(edgeStyleIndicator);
   render();
   return {
     element,

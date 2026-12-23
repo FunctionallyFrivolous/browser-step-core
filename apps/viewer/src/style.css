@@ -80,7 +80,7 @@ label {
   top: 8px;
   right: 8px;
   display: grid;
-  grid-template-columns: auto auto;
+  grid-template-columns: auto auto auto;
   gap: 4px;
   pointer-events: none;
 }
@@ -99,6 +99,7 @@ label {
 
 .selection-overlay-options {
   grid-column: 2;
+  grid-row: 2;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -130,28 +131,35 @@ label {
   cursor: default;
 }
 
+.selection-overlay-edge-style,
+.selection-overlay-edge-style-indicator {
+  box-sizing: border-box;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid #777;
+  border-radius: 3px;
+  background: #fff;
+}
+
 .selection-overlay-edge-style {
-  min-height: 30px;
-  padding: 4px 8px;
-  border: 1px solid #aab2bb;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.75);
-  color: inherit;
-  font-size: 12px;
-  white-space: nowrap;
   cursor: pointer;
   pointer-events: auto;
 }
 
-.selection-overlay-edge-style[aria-pressed="true"] {
-  border-color: #596575;
-  background: rgba(255, 255, 255, 0.95);
-  font-weight: 600;
+.selection-overlay-edge-style[data-style="hidden"],
+.selection-overlay-edge-style-indicator[data-style="hidden"] {
+  background: #000;
 }
 
 .selection-overlay-edge-style:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+.selection-overlay-edge-style-indicator {
+  grid-column: 3;
+  grid-row: 1;
 }
 
 .selection-overlay-button img {
