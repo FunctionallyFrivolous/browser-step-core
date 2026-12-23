@@ -86,10 +86,12 @@ test("creates constrained and free orbit camera controls", () => {
   const constrained = createCameraControls(camera, null, "constrained");
   assert.ok(constrained instanceof OrbitControls);
   assert.equal(constrained.enableDamping, true);
+  assert.equal(constrained.dampingFactor, 0.3);
 
   const free = createCameraControls(camera, null, "free");
   assert.ok(free instanceof TrackballControls);
   assert.equal(free.staticMoving, false);
+  assert.equal(free.dynamicDampingFactor, 0.5);
 });
 
 test("free orbit preserves the view and rotates in both directions after constrained orbit", () => {

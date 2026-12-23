@@ -52,11 +52,14 @@ export function createCameraControls(
 ): CameraControls {
   if (mode === "free") {
     camera.up.set(0, 1, 0).applyQuaternion(camera.quaternion).normalize();
-    return new TrackballControls(camera, domElement);
+    const controls = new TrackballControls(camera, domElement);
+    controls.dynamicDampingFactor = 0.5;
+    return controls;
   }
 
   const controls = new OrbitControls(camera, domElement);
   controls.enableDamping = true;
+  controls.dampingFactor = 0.3;
   return controls;
 }
 
