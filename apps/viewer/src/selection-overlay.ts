@@ -91,14 +91,20 @@ export function createSelectionOverlay(
       render();
     });
     additionalOptions.append(control);
-    return { style, control };
+    return { style, label, control };
   });
-  const edgeStyleIndicator = document.createElement("span");
+  const edgeStyleIndicator = document.createElement("button");
+  edgeStyleIndicator.type = "button";
   edgeStyleIndicator.className = "selection-overlay-edge-style-indicator";
-  edgeStyleIndicator.setAttribute("aria-hidden", "true");
+  edgeStyleIndicator.addEventListener("click", () => {
+    edgeVisibilityStyle = "both";
+    onEdgeVisibilityStyle(edgeVisibilityStyle);
+    render();
+  });
 
   function render(): void {
     const current = scopes.find((item) => item.scope === scope)!;
+    element.setAttribute("data-menu-expanded", String(expanded));
     primary.title = `${current.label} Select`;
     primary.setAttribute("aria-label", `${current.label} Select`);
     primary.setAttribute("data-active", "true");
@@ -118,8 +124,13 @@ export function createSelectionOverlay(
       item.control.disabled = !modelLoaded;
       item.control.setAttribute("aria-pressed", String(item.style === edgeVisibilityStyle));
     }
+    const activeStyle = edgeStyleButtons.find((item) => item.style === edgeVisibilityStyle);
     edgeStyleIndicator.hidden = edgeVisibilityStyle === "both" || (expanded && scope === "edge");
     edgeStyleIndicator.setAttribute("data-style", edgeVisibilityStyle);
+    if (activeStyle) {
+      edgeStyleIndicator.setAttribute("aria-label", activeStyle.label);
+      edgeStyleIndicator.setAttribute("title", activeStyle.label);
+    }
   }
 
   primary.addEventListener("click", () => {

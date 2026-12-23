@@ -114,9 +114,27 @@ test("edge style buttons toggle their scope and retain a full-size indicator acr
   overlay.setScope("object");
   assert.equal(edgeStyleIndicator.hidden, false);
   assert.equal(edgeStyleIndicator.attributes["data-style"], "visible");
+  assert.equal(edgeStyleIndicator.attributes["aria-label"], "Edit Visible Lines");
+  edgeStyleIndicator.click();
+  assert.deepEqual(edgeStyles, ["hidden", "both", "visible", "both"]);
+  assert.equal(edgeStyleIndicator.hidden, true);
+
+  overlay.setScope("edge");
+  find("Edit Hidden Lines").click();
+  assert.deepEqual(edgeStyles, ["hidden", "both", "visible", "both", "hidden"]);
+  assert.equal(edgeStyleIndicator.hidden, true);
   overlay.setScope("face");
   assert.equal(find("Edit Hidden Lines").hidden, true);
-  assert.deepEqual(edgeStyles, ["hidden", "both", "visible"]);
+  assert.deepEqual(edgeStyles, ["hidden", "both", "visible", "both", "hidden"]);
+  assert.equal(edgeStyleIndicator.hidden, false);
+  assert.equal(edgeStyleIndicator.attributes["data-style"], "hidden");
+  edgeStyleIndicator.click();
+  assert.deepEqual(edgeStyles, ["hidden", "both", "visible", "both", "hidden", "both"]);
+  assert.equal(edgeStyleIndicator.hidden, true);
+  overlay.setScope("edge");
+  find("Edit Visible Lines").click();
+  assert.deepEqual(edgeStyles, ["hidden", "both", "visible", "both", "hidden", "both", "visible"]);
+  overlay.setScope("face");
   assert.equal(edgeStyleIndicator.hidden, false);
   assert.equal(edgeStyleIndicator.attributes["data-style"], "visible");
   find("Tangent Face Select").click();
