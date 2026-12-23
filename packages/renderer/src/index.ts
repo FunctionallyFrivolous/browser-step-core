@@ -49,20 +49,22 @@ export function createCameraControls(
   camera: THREE.Camera,
   domElement: HTMLElement | null,
   mode: OrbitMode,
-  onChange: () => void = () => {},
+  onGestureStart: () => void = () => {},
+  onGestureEnd: () => void = () => {},
 ): CameraControls {
   if (mode === "free") {
     camera.up.set(0, 1, 0).applyQuaternion(camera.quaternion).normalize();
     const controls = new TrackballControls(camera, domElement);
-    controls.dynamicDampingFactor = 0.5;
-    controls.addEventListener("change", onChange);
+    controls.staticMoving = true;
+    controls.addEventListener("start", onGestureStart);
+    controls.addEventListener("end", onGestureEnd);
     return controls;
   }
 
   const controls = new OrbitControls(camera, domElement);
-  controls.enableDamping = true;
-  controls.dampingFactor = 0.3;
-  controls.addEventListener("change", onChange);
+  controls.enableDamping = false;
+  controls.addEventListener("start", onGestureStart);
+  controls.addEventListener("end", onGestureEnd);
   return controls;
 }
 
@@ -2133,15 +2135,17 @@ export function createStepRenderer(
   scene.add(light);
 
   let orbitMode: OrbitMode = "constrained";
-  let cameraChangedSinceDraw = false;
-  const handleCameraChange = () => {
-    cameraChangedSinceDraw = true;
+  let cameraGestureActive = false;
+  const handleCameraGestureStart = () => { cameraGestureActive = true; };
+  const handleCameraGestureEnd = () => {
+    cameraGestureActive = false;
   };
   let controls: CameraControls = createCameraControls(
     camera,
     renderer.domElement,
     orbitMode,
-    handleCameraChange,
+    handleCameraGestureStart,
+    handleCameraGestureEnd,
   );
   let geometryGroup: THREE.Group | undefined;
   let appearanceEditing = false;
@@ -2220,8 +2224,7 @@ export function createStepRenderer(
 
   const draw = () => {
     controls.update();
-    const updateStyledEdges = !cameraChangedSinceDraw;
-    cameraChangedSinceDraw = false;
+    const updateStyledEdges = !cameraGestureActive;
     onViewChange(getCameraViewState(camera, controls.target));
     render(false, 1, updateStyledEdges);
     animationFrame = window.requestAnimationFrame(draw);
@@ -2262,7 +2265,13 @@ export function createStepRenderer(
     const nextCamera = switchCameraProjection(camera, target, projection, aspect);
     controls.dispose();
     camera = nextCamera;
-    controls = createCameraControls(camera, renderer.domElement, orbitMode, handleCameraChange);
+    controls = createCameraControls(
+      camera,
+      renderer.domElement,
+      orbitMode,
+      handleCameraGestureStart,
+      handleCameraGestureEnd,
+    );
     controls.target.copy(target);
     controls.update();
     onViewChange(getCameraViewState(camera, controls.target));
@@ -2274,7 +2283,13 @@ export function createStepRenderer(
     const target = controls.target.clone();
     controls.dispose();
     orbitMode = mode;
-    controls = createCameraControls(camera, renderer.domElement, orbitMode, handleCameraChange);
+    controls = createCameraControls(
+      camera,
+      renderer.domElement,
+      orbitMode,
+      handleCameraGestureStart,
+      handleCameraGestureEnd,
+    );
     controls.target.copy(target);
     controls.update();
     onViewChange(getCameraViewState(camera, controls.target));
@@ -2283,7 +2298,13 @@ export function createStepRenderer(
   const setViewState = (state: ViewState) => {
     controls.dispose();
     camera = createCameraFromViewState(state, aspect);
-    controls = createCameraControls(camera, renderer.domElement, orbitMode, handleCameraChange);
+    controls = createCameraControls(
+      camera,
+      renderer.domElement,
+      orbitMode,
+      handleCameraGestureStart,
+      handleCameraGestureEnd,
+    );
     controls.target.fromArray(state.target);
     controls.update();
   };
