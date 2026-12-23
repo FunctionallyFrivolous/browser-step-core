@@ -1,4 +1,4 @@
-import type { SelectionScope } from "@browser-step/renderer";
+import type { EdgeVisibilityStyle, SelectionScope } from "@browser-step/renderer";
 
 export type EdgeGroup = "hard" | "soft" | "outline" | "silhouette";
 
@@ -21,6 +21,7 @@ export function createSelectionOverlay(
   document: Document,
   onScope: (scope: SelectionScope) => void,
   onGroup: (group: EdgeGroup) => void,
+  onEdgeVisibilityStyle: (style: EdgeVisibilityStyle) => void,
   bodyAction: HTMLButtonElement,
 ) {
   const element = document.createElement("div");
@@ -51,6 +52,7 @@ export function createSelectionOverlay(
   let expanded = false;
   let tangent = false;
   let group: EdgeGroup | undefined;
+  let edgeVisibilityStyle: EdgeVisibilityStyle = "both";
   let modelLoaded = false;
   const primary = button("Body Select", scopes[0].icon);
   primary.setAttribute("aria-expanded", "false");
@@ -73,6 +75,24 @@ export function createSelectionOverlay(
     additionalOptions.append(control);
     return { ...item, control };
   });
+  const edgeStyleButtons = ([
+    ["both", "Edit Both Lines"],
+    ["visible", "Edit Visible Lines"],
+    ["hidden", "Edit Hidden Lines"],
+  ] as const).map(([style, label]) => {
+    const control = document.createElement("button");
+    control.type = "button";
+    control.className = "selection-overlay-edge-style";
+    control.textContent = label;
+    control.setAttribute("aria-label", label);
+    control.addEventListener("click", () => {
+      edgeVisibilityStyle = style;
+      onEdgeVisibilityStyle(style);
+      render();
+    });
+    additionalOptions.append(control);
+    return { style, control };
+  });
 
   function render(): void {
     const current = scopes.find((item) => item.scope === scope)!;
@@ -90,6 +110,11 @@ export function createSelectionOverlay(
       item.control.disabled = item.id !== "tangent" && !modelLoaded;
       item.control.setAttribute("aria-pressed", String(item.id === "tangent" ? tangent : item.id === group));
     }
+    for (const item of edgeStyleButtons) {
+      item.control.hidden = scope !== "edge";
+      item.control.disabled = !modelLoaded;
+      item.control.setAttribute("aria-pressed", String(item.style === edgeVisibilityStyle));
+    }
   }
 
   primary.addEventListener("click", () => {
@@ -103,6 +128,7 @@ export function createSelectionOverlay(
     get tangent() { return tangent; },
     setScope(value: SelectionScope) { scope = value; render(); },
     setGroup(value: EdgeGroup | undefined) { group = value; render(); },
+    setEdgeVisibilityStyle(value: EdgeVisibilityStyle) { edgeVisibilityStyle = value; render(); },
     setModelLoaded(value: boolean) { modelLoaded = value; render(); },
   };
 }

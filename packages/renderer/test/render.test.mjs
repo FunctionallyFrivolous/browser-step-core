@@ -236,7 +236,8 @@ function getBoundaryLines(group) {
   return group.children.filter(
     (child) =>
       child.userData.isEdgeLine &&
-      !child.userData.isSelectionHighlight,
+      !child.userData.isSelectionHighlight &&
+      !child.userData.isHiddenStyleLine,
   );
 }
 
@@ -354,7 +355,7 @@ test("biases regular boundary and topological edge depth using their own width",
     assert.ok(lines.length > 0);
     for (const line of lines) {
       assert.equal(line.material.uniforms.edgeDepthBias, bias);
-      assert.match(line.material.vertexShader, /edgeDepthBias \* linewidth \* unitsPerPixel/);
+      assert.match(line.material.vertexShader, /edgeDepthBias \* linewidth \* edgeDepthBiasWidthScale \* unitsPerPixel/);
       assert.match(line.material.vertexShader, /projectionMatrix\[1\]\[1\].*resolution\.y/);
       assert.match(line.material.vertexShader, /if \(perspective\) bias = min\(bias \* max\(-mvPosition\.z/);
       assert.match(line.material.vertexShader, /gl_Position\.z = biasedClip\.z/);
@@ -518,6 +519,152 @@ test("applies thickness only to requested BREP edges and globally when unscoped"
   assert.equal(edgeLine(10).material.linewidth, 2);
   assert.equal(edgeLine(11).material.linewidth, 2);
 
+  disposeGroup(group);
+});
+
+test("keeps visible and hidden styles independent per edge and restores them", () => {
+  const group = createGeometryGroup([0, 1].map((faceIndex) => ({
+    faceIndex,
+    bodyIndex: faceIndex,
+    positions: new Float32Array([
+      0, 0, faceIndex, 1, 0, faceIndex, 0, 1, faceIndex,
+    ]),
+    indices: new Uint32Array([0, 1, 2]),
+    edges: [{
+      edgeIndex: faceIndex + 9,
+      positions: new Float32Array([0, 0, faceIndex, 1, 0, faceIndex]),
+    }],
+  })));
+  const line = (edgeIndex) => group.children.find((child) =>
+    child.userData.isTopologicalEdgeLine && child.userData.edgeIndex === edgeIndex);
+  const hiddenLine = (edgeIndex) => group.children.find((child) =>
+    child.userData.isHiddenStyleLine && child.userData.edgeIndex === edgeIndex);
+  setGeometryGroupEdgeSelection(group, [9]);
+  const original = captureGeometryAppearance(group);
+
+  setGeometryGroupEdgeColor(group, 0x336699, [], [9], "hidden");
+  setGeometryGroupEdgeThickness(group, 4, [9], "hidden");
+  setGeometryGroupEdgeDashSize(group, 2, [], [9], "hidden");
+  assert.deepEqual(getGeometryGroupEdgeStyle(group, 9), {
+    color: 0x000000, thickness: 1, dashSize: 0,
+  });
+  assert.deepEqual(getGeometryGroupEdgeStyle(group, 9, "hidden"), {
+    color: 0x336699, thickness: 4, dashSize: 2,
+  });
+  assert.equal(getGeometryGroupEdgeDashSize(group, [], [9]), 0);
+  assert.equal(group.userData.edgeThicknessOverrides.has(9), false);
+  assert.deepEqual(getGeometryGroupEdgeStyle(group, 10), {
+    color: 0x000000, thickness: 1, dashSize: 0,
+  });
+  assert.equal(group.children.find((child) =>
+    child.userData.isEdgeSelectionHighlight && child.userData.edgeIndex === 9)?.visible, true);
+  assert.equal(hiddenLine(9).material.depthFunc, THREE.GreaterDepth);
+  assert.equal(hiddenLine(9).material.depthWrite, false);
+  assert.ok(hiddenLine(9).geometry.getAttribute("instanceDistanceStart"));
+  assert.equal(line(9).material.depthFunc, THREE.LessEqualDepth);
+  assert.equal(line(9).material.depthWrite, true);
+  assert.equal(
+    line(9).material.linewidth * line(9).material.uniforms.edgeDepthBiasWidthScale.value,
+    hiddenLine(9).material.linewidth * hiddenLine(9).material.uniforms.edgeDepthBiasWidthScale.value,
+  );
+  setGeometryGroupHiddenBodies(group, new Set([0]));
+  setGeometryGroupHiddenBodies(group, new Set());
+  assert.equal(line(9).material.linewidth, 1);
+
+  const edited = captureGeometryAppearance(group);
+  setGeometryGroupEdgeColor(group, 0x000000, [], [9], "hidden");
+  setGeometryGroupEdgeThickness(group, 1, [9], "hidden");
+  setGeometryGroupEdgeDashSize(group, 0, [], [9], "hidden");
+  assert.equal(hiddenLine(9), undefined);
+  assert.equal(line(9).material.depthWrite, true);
+  restoreGeometryAppearance(group, edited);
+  assert.deepEqual(getGeometryGroupEdgeStyle(group, 9, "hidden"), {
+    color: 0x336699, thickness: 4, dashSize: 2,
+  });
+  restoreGeometryAppearance(group, original);
+  assert.deepEqual(getGeometryGroupEdgeStyle(group, 9, "hidden"), {
+    color: 0x000000, thickness: 1, dashSize: 0,
+  });
+  assert.equal(hiddenLine(9), undefined);
+  disposeGroup(group);
+});
+
+test("restores face selection highlight thickness with edge appearance history", () => {
+  const group = createGeometryGroup([{
+    faceIndex: 4,
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+    indices: new Uint32Array([0, 1, 2]),
+  }]);
+  setGeometryGroupSelection(group, new Set([4]), "face");
+  const highlight = getSelectionHighlights(group)[0];
+  const before = captureGeometryAppearance(group);
+  assert.equal(highlight.material.linewidth, 1.5);
+
+  setGeometryGroupEdgeThickness(group, 4);
+  assert.equal(highlight.material.linewidth, 3);
+  restoreGeometryAppearance(group, before);
+  assert.equal(highlight.material.linewidth, 1.5);
+  assert.equal(group.userData.edgeThickness, 1);
+  assert.equal(highlight.visible, true);
+  disposeGroup(group);
+});
+
+test("excludes hidden bodies from visible and hidden edge style edits", () => {
+  const group = createGeometryGroup([0, 1].map((faceIndex) => ({
+    faceIndex,
+    bodyIndex: faceIndex,
+    positions: new Float32Array([
+      0, 0, faceIndex, 1, 0, faceIndex, 0, 1, faceIndex,
+    ]),
+    indices: new Uint32Array([0, 1, 2]),
+    edges: [{
+      edgeIndex: faceIndex + 9,
+      positions: new Float32Array([0, 0, faceIndex, 1, 0, faceIndex]),
+    }],
+  })));
+  setGeometryGroupHiddenBodies(group, new Set([0]));
+  setGeometryGroupEdgeColor(group, 0x123456, [], [], "hidden");
+  assert.deepEqual(getGeometryGroupEdgeStyle(group, 9, "hidden"), {
+    color: 0x000000, thickness: 1, dashSize: 0,
+  });
+  assert.deepEqual(getGeometryGroupEdgeStyle(group, 10, "hidden"), {
+    color: 0x123456, thickness: 1, dashSize: 0,
+  });
+  setGeometryGroupHiddenBodies(group, new Set());
+  assert.deepEqual(getGeometryGroupEdgeStyle(group, 9, "hidden"), {
+    color: 0x000000, thickness: 1, dashSize: 0,
+  });
+  disposeGroup(group);
+});
+
+test("keeps smooth edges hidden during one-sided edits and restores smooth dashes", () => {
+  const group = createGeometryGroup([
+    {
+      faceIndex: 4,
+      positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+      indices: new Uint32Array([0, 1, 2]),
+    },
+    {
+      faceIndex: 5,
+      positions: new Float32Array([1, 0, 0, 0, 0, 0, 1, -1, 0]),
+      indices: new Uint32Array([0, 1, 2]),
+    },
+  ]);
+  setGeometryGroupSmoothEdgesVisible(group, false);
+  const before = captureGeometryAppearance(group);
+  setGeometryGroupEdgeDashSize(group, 2, [], [], "hidden");
+  const smoothPrimary = getBoundaryLines(group).filter((line) => line.userData.isSmoothEdge);
+  const smoothHidden = group.children.filter((line) =>
+    line.userData.isHiddenStyleLine && line.userData.isSmoothEdge);
+  assert.ok(smoothPrimary.length > 0);
+  assert.ok(smoothPrimary.every((line) => !line.visible));
+  assert.ok(smoothHidden.every((line) => !line.visible));
+  assert.ok(smoothHidden.every((line) => line.geometry.getAttribute("instanceDistanceStart")));
+  restoreGeometryAppearance(group, before);
+  assert.ok(getBoundaryLines(group)
+    .filter((line) => line.userData.isSmoothEdge)
+    .every((line) => !line.visible));
+  assert.equal(group.children.some((line) => line.userData.isHiddenStyleLine), false);
   disposeGroup(group);
 });
 
@@ -1438,6 +1585,78 @@ test("renders a depth-only face prepass before depth-tested edges", () => {
   assert.equal(highlight.material.depthTest, true);
   assert.equal(highlight.material.depthWrite, true);
 
+  disposeGroup(group);
+});
+
+test("classifies split edges against face-only depth for transparent PNG rendering", () => {
+  const group = createGeometryGroup([{
+    faceIndex: 4,
+    bodyIndex: 0,
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+    indices: new Uint32Array([0, 1, 2]),
+    edges: [{ edgeIndex: 9, positions: new Float32Array([0, 0, 0, 1, 0, 0]) }],
+  }]);
+  setGeometryGroupEdgeColor(group, 0x336699, [], [9], "hidden");
+  setGeometryGroupEdgeSelection(group, [9]);
+  const face = group.children.find((child) => child instanceof THREE.Mesh && !child.userData.isEdgeLine);
+  const visible = group.children.find((child) => child.userData.isTopologicalEdgeLine);
+  const hidden = group.children.find((child) => child.userData.isHiddenStyleLine);
+  const originalBackground = new THREE.Color(0xf1f3f5);
+  const scene = new THREE.Scene();
+  scene.background = originalBackground;
+  scene.add(group);
+  const camera = new THREE.PerspectiveCamera();
+  const passes = [];
+  const renderer = {
+    clear: (...args) => passes.push({ type: "clear", args }),
+    render: () => passes.push({
+      type: "render",
+      background: scene.background,
+      faceVisible: face.visible,
+      faceColorWrite: face.material.colorWrite,
+      visibleEdge: visible.visible,
+      visibleDepthWrite: visible.material.depthWrite,
+      hiddenEdge: hidden.visible,
+      hiddenDepthWrite: hidden.material.depthWrite,
+      edgeSelection: group.children.some((object) =>
+        object.userData.isEdgeSelectionHighlight && object.visible),
+    }),
+  };
+
+  renderSceneWithDepthPrepass(renderer, scene, camera, group, true);
+
+  assert.deepEqual(passes.map((pass) => pass.type), [
+    "clear", "render", "clear", "render", "render", "render", "render",
+  ]);
+  assert.deepEqual(passes.slice(1).filter((pass) => pass.type === "render").map((pass) => ({
+    faceVisible: pass.faceVisible,
+    visibleEdge: pass.visibleEdge,
+    hiddenEdge: pass.hiddenEdge,
+    edgeSelection: pass.edgeSelection,
+  })), [
+    { faceVisible: true, visibleEdge: false, hiddenEdge: false, edgeSelection: false },
+    { faceVisible: true, visibleEdge: false, hiddenEdge: false, edgeSelection: false },
+    { faceVisible: false, visibleEdge: false, hiddenEdge: false, edgeSelection: true },
+    { faceVisible: false, visibleEdge: false, hiddenEdge: true, edgeSelection: false },
+    { faceVisible: false, visibleEdge: true, hiddenEdge: false, edgeSelection: false },
+  ]);
+  assert.equal(passes[0].args[1], true);
+  assert.deepEqual(passes[2].args, [false, true, false]);
+  assert.equal(passes[3].background, null);
+  assert.equal(passes[4].background, null);
+  assert.equal(passes[5].background, null);
+  assert.equal(passes[6].background, null);
+  assert.equal(passes[5].hiddenDepthWrite, false);
+  assert.equal(passes[5].visibleDepthWrite, false);
+  assert.equal(passes[6].hiddenDepthWrite, false);
+  assert.equal(passes[6].visibleDepthWrite, false);
+  assert.equal(scene.background, originalBackground);
+  assert.equal(face.visible, true);
+  assert.equal(face.material.colorWrite, true);
+  assert.equal(hidden.visible, true);
+  assert.equal(visible.visible, true);
+  assert.equal(hidden.material.depthWrite, false);
+  assert.equal(visible.material.depthWrite, true);
   disposeGroup(group);
 });
 

@@ -130,6 +130,30 @@ label {
   cursor: default;
 }
 
+.selection-overlay-edge-style {
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 1px solid #aab2bb;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.75);
+  color: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.selection-overlay-edge-style[aria-pressed="true"] {
+  border-color: #596575;
+  background: rgba(255, 255, 255, 0.95);
+  font-weight: 600;
+}
+
+.selection-overlay-edge-style:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .selection-overlay-button img {
   display: block;
   width: 100%;

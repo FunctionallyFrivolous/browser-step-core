@@ -1,4 +1,5 @@
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
+import type * as THREE from "three";
 
 export const DEFAULT_EDGE_DEPTH_BIAS = 0.75;
 export const DEFAULT_OUTLINE_DEPTH_BIAS = 1.5;
@@ -16,21 +17,31 @@ interface DepthBiasedLineOptions {
   dashed?: boolean;
   dashSize?: number;
   gapSize?: number;
+  depthFunc?: THREE.DepthModes;
 }
 
 export function createDepthBiasedLineMaterial(
   options: DepthBiasedLineOptions,
   edgeDepthBias: EdgeDepthBiasUniform,
+  widthIndependentBias = false,
 ): LineMaterial {
   const material = new LineMaterial(options);
   material.uniforms.edgeDepthBias = edgeDepthBias;
+  if (widthIndependentBias) {
+    material.uniforms.edgeDepthBiasWidthScale = { value: 1 };
+  }
   material.vertexShader = material.vertexShader
-    .replace("uniform float linewidth;", "uniform float linewidth;\n\t\tuniform float edgeDepthBias;")
+    .replace(
+      "uniform float linewidth;",
+      `uniform float linewidth;\n\t\tuniform float edgeDepthBias;${widthIndependentBias
+        ? "\n\t\tuniform float edgeDepthBiasWidthScale;"
+        : ""}`,
+    )
     .replace(
       "#include <logdepthbuf_vertex>",
       `// Move only the depth, leaving the screen-space line and picking geometry unchanged.
       float unitsPerPixel = 2.0 / (projectionMatrix[1][1] * max(resolution.y, 1.0));
-      float bias = edgeDepthBias * linewidth * unitsPerPixel;
+      float bias = edgeDepthBias * linewidth${widthIndependentBias ? " * edgeDepthBiasWidthScale" : ""} * unitsPerPixel;
       if (perspective) bias = min(bias * max(-mvPosition.z, 0.0), max(-mvPosition.z, 0.0) * 0.5);
       vec4 biasedClip = projectionMatrix * vec4(mvPosition.xy, mvPosition.z + bias, 1.0);
       gl_Position.z = biasedClip.z / biasedClip.w * gl_Position.w;

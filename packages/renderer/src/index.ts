@@ -34,6 +34,13 @@ export type { CameraProjection } from "@browser-step/core";
 export type ShadingMode = "flat" | "original";
 export type OrbitMode = "constrained" | "free";
 export type SelectionScope = "face" | "object" | "edge";
+export type EdgeVisibilityStyle = "both" | "visible" | "hidden";
+
+interface EdgeLineStyle {
+  color: number;
+  thickness: number;
+  dashSize: number;
+}
 
 type CameraControls = OrbitControls<THREE.Camera> | TrackballControls;
 
@@ -210,6 +217,7 @@ const EDGE_COLOR = 0x000000;
 const SELECTED_EDGE_COLOR = 0xff0000;
 const DEFAULT_FACE_OPACITY = 0.5;
 const SELECTION_HIGHLIGHT_LAYER = 1;
+const EDGE_SELECTION_HIGHLIGHT_LAYER = 2;
 
 export function fitCameraToBounds(
   camera: THREE.PerspectiveCamera,
@@ -470,7 +478,8 @@ function updateEdgeVisibility(
     object.userData.isBodyHidden !== true &&
     edgeThickness > 0 &&
     (!object.userData.isSmoothEdge || showSmoothEdges) &&
-    (!isSelectedHighlight || object.userData.isSelected === true);
+    (!isSelectedHighlight || object.userData.isSelected === true) &&
+    object.userData.isStyleEdited !== true;
 }
 
 function getSelectionHighlightThickness(edgeThickness: number): number {
@@ -479,14 +488,22 @@ function getSelectionHighlightThickness(edgeThickness: number): number {
 
 const DEFAULT_BODY_OUTLINE_STYLE: BodyOutlineStyle = { color: 0x000000, thickness: 0, dashSize: 0 };
 
-function createEdgeLineMaterial(thickness: number, edgeDepthBias: EdgeDepthBiasUniform): LineMaterial {
+function createEdgeLineMaterial(
+  style: EdgeLineStyle,
+  edgeDepthBias: EdgeDepthBiasUniform,
+  hidden = false,
+): LineMaterial {
   return createDepthBiasedLineMaterial({
-    color: EDGE_COLOR,
-    linewidth: thickness,
+    color: style.color,
+    linewidth: style.thickness,
     transparent: false,
     depthTest: true,
-    depthWrite: true,
-  }, edgeDepthBias);
+    depthWrite: !hidden,
+    depthFunc: hidden ? THREE.GreaterDepth : THREE.LessEqualDepth,
+    dashed: style.dashSize > 0,
+    dashSize: style.dashSize,
+    gapSize: style.dashSize,
+  }, edgeDepthBias, true);
 }
 
 export function createGeometryGroup(
@@ -504,6 +521,11 @@ export function createGeometryGroup(
     Number.isFinite(edgeThickness) ? edgeThickness : 0,
     0,
   );
+  const defaultEdgeStyle: EdgeLineStyle = {
+    color: EDGE_COLOR,
+    thickness: clampedEdgeThickness,
+    dashSize: 0,
+  };
   const smoothEdges = findSmoothBoundaryEdges(meshes);
   const topologicalEdges = getTopologicalEdges(meshes);
   const hasTopologicalEdgeGeometry = [...topologicalEdges.values()].some(
@@ -531,12 +553,13 @@ export function createGeometryGroup(
       if (!hasTopologicalEdgeGeometry) {
         const boundary = new LineSegments2(
           geometry,
-          createEdgeLineMaterial(clampedEdgeThickness, edgeDepthBias),
+          createEdgeLineMaterial(defaultEdgeStyle, edgeDepthBias),
         );
         boundary.userData.isEdgeLine = true;
         boundary.userData.faceIndex = mesh.faceIndex;
         boundary.userData.bodyIndex = bodyIndex;
         boundary.userData.isSmoothEdge = isSmooth;
+        boundary.userData.hiddenStyle = { ...defaultEdgeStyle };
         boundary.renderOrder = 0;
         updateEdgeVisibility(boundary, clampedEdgeThickness, showSmoothEdges);
         group.add(boundary);
@@ -572,7 +595,7 @@ export function createGeometryGroup(
         new LineSegmentsGeometry().setPositions(
           createLineSegmentsFromPolyline(edge.positions),
         ),
-        createEdgeLineMaterial(clampedEdgeThickness, edgeDepthBias),
+        createEdgeLineMaterial(defaultEdgeStyle, edgeDepthBias),
       );
       line.userData.isEdgeLine = true;
       line.userData.isTopologicalEdgeLine = true;
@@ -582,6 +605,7 @@ export function createGeometryGroup(
       line.userData.bodyIndex = edge.bodyIndex;
       line.userData.isSmoothEdge = getTopologicalEdgeKeys(edge)
         .some((key) => smoothEdges.has(key));
+      line.userData.hiddenStyle = { ...defaultEdgeStyle };
       line.renderOrder = 0;
       updateEdgeVisibility(line, clampedEdgeThickness, showSmoothEdges);
       group.add(line);
@@ -593,6 +617,7 @@ export function createGeometryGroup(
   group.userData.faceColor = FACE_COLOR;
   group.userData.topologicalEdges = topologicalEdges;
   group.userData.edgeThicknessOverrides = new Map<number, number>();
+  group.userData.edgeDepthBias = edgeDepthBias;
   group.userData.selectedEdgeIndices = new Set<number>();
   group.userData.edgeLineResolution = { width: 1, height: 1 };
   group.userData.bodyOutlines = outlines;
@@ -683,16 +708,29 @@ export interface GeometryAppearance {
     faceOpacity: number | undefined;
     selectionColorApplied: boolean | undefined;
   }[];
-  edges: { id: string; color: number; thickness: number; dashSize: number }[];
+  edges: {
+    id: string;
+    color: number;
+    thickness: number;
+    dashSize: number;
+    hiddenStyle?: EdgeLineStyle;
+  }[];
 }
 
 export function captureGeometryAppearance(group: THREE.Group): GeometryAppearance {
   const faces: GeometryAppearance["faces"] = [];
   const edges: GeometryAppearance["edges"] = [];
   group.traverse((object) => {
-    if (object instanceof LineSegments2 && object.userData.isEdgeLine && !object.userData.isSelectionHighlight) {
+    if (object instanceof LineSegments2 && object.userData.isEdgeLine &&
+        !object.userData.isSelectionHighlight && !object.userData.isHiddenStyleLine) {
       const material = object.material as LineMaterial;
-      edges.push({ id: object.uuid, color: material.color.getHex(), thickness: material.linewidth, dashSize: material.dashed ? material.dashSize : 0 });
+      edges.push({
+        id: object.uuid,
+        color: material.color.getHex(),
+        thickness: material.linewidth,
+        dashSize: material.dashed ? material.dashSize : 0,
+        hiddenStyle: { ...(object.userData.hiddenStyle as EdgeLineStyle ?? getLineMaterialStyle(material)) },
+      });
     } else if (object instanceof THREE.Mesh && !object.userData.isEdgeLine && !Array.isArray(object.material) &&
       (object.material instanceof THREE.MeshBasicMaterial || object.material instanceof THREE.MeshStandardMaterial)) {
       faces.push({
@@ -729,6 +767,7 @@ export function restoreGeometryAppearance(group: THREE.Group, state: GeometryApp
   group.userData.bodySilhouettes = new Map(state.silhouettes.map(([index, value]) => [index, { ...value }]));
   const faces = new Map(state.faces.map((face) => [face.id, face]));
   const edges = new Map(state.edges.map((edge) => [edge.id, edge]));
+  const restoredEdges: LineSegments2[] = [];
   group.traverse((object) => {
     const face = faces.get(object.uuid);
     if (face && object instanceof THREE.Mesh && !Array.isArray(object.material)) {
@@ -745,17 +784,24 @@ export function restoreGeometryAppearance(group: THREE.Group, state: GeometryApp
       if (object.userData.isBodyHidden) object.userData.hiddenFaceColor = face.baseColor;
     }
     const edge = edges.get(object.uuid);
-    if (edge && object instanceof LineSegments2) {
+    if (edge && object instanceof LineSegments2 && !object.userData.isHiddenStyleLine) {
       const material = object.material as LineMaterial;
-      material.color.setHex(edge.color);
-      material.linewidth = edge.thickness;
-      if (edge.dashSize > 0 && !object.geometry.getAttribute("instanceDistanceStart")) object.computeLineDistances();
-      material.dashed = edge.dashSize > 0;
-      material.dashSize = edge.dashSize;
-      material.gapSize = edge.dashSize;
-      updateEdgeVisibility(object, edge.thickness, group.userData.showSmoothEdges !== false);
+      applyLineMaterialStyle(material, {
+        color: edge.color,
+        thickness: edge.thickness,
+        dashSize: edge.dashSize,
+      }, object);
+      object.userData.hiddenStyle = { ...(edge.hiddenStyle ?? {
+        color: edge.color,
+        thickness: edge.thickness,
+        dashSize: edge.dashSize,
+      }) };
+      restoredEdges.push(object);
     }
   });
+  for (const edge of restoredEdges) syncHiddenStyleLine(group, edge);
+  refreshStyleEditedSelectionHighlights(group);
+  updateFaceSelectionHighlightThickness(group, state.edgeThickness);
   setGeometryGroupEdgeSelection(group, [...group.userData.selectedEdgeIndices]);
 }
 
@@ -908,31 +954,43 @@ export function getGeometryGroupFaceStyle(
 export function getGeometryGroupEdgeStyle(
   group: THREE.Group,
   edgeIndex: number,
-): { color: number; thickness: number; dashSize: number } | undefined {
+  visibility: Exclude<EdgeVisibilityStyle, "both"> = "visible",
+): EdgeLineStyle | undefined {
   const edge = group.children.find((object) =>
     object instanceof LineSegments2 && object.userData.isEdgeLine &&
-    !object.userData.isSelectionHighlight && object.userData.edgeIndex === edgeIndex,
+    !object.userData.isSelectionHighlight && !object.userData.isHiddenStyleLine &&
+    object.userData.edgeIndex === edgeIndex,
   ) as LineSegments2 | undefined;
-  return getEdgeLineStyle(edge);
+  if (!edge) return undefined;
+  return visibility === "hidden"
+    ? { ...(edge.userData.hiddenStyle as EdgeLineStyle ?? getEdgeLineStyle(edge)!) }
+    : getEdgeLineStyle(edge);
 }
 
 export function getGeometryGroupFaceEdgeStyle(
   group: THREE.Group,
   faceIndex: number,
-): { color: number; thickness: number; dashSize: number } | undefined {
+  visibility: Exclude<EdgeVisibilityStyle, "both"> = "visible",
+): EdgeLineStyle | undefined {
   const edge = group.children.find((object) =>
     object instanceof LineSegments2 && object.userData.isEdgeLine &&
-    !object.userData.isSelectionHighlight &&
+    !object.userData.isSelectionHighlight && !object.userData.isHiddenStyleLine &&
     (object.userData.faceIndices ?? [object.userData.faceIndex]).includes(faceIndex),
   ) as LineSegments2 | undefined;
-  return getEdgeLineStyle(edge);
+  if (!edge) return undefined;
+  return visibility === "hidden"
+    ? { ...(edge.userData.hiddenStyle as EdgeLineStyle ?? getEdgeLineStyle(edge)!) }
+    : getEdgeLineStyle(edge);
 }
 
 function getEdgeLineStyle(
   edge: LineSegments2 | undefined,
-): { color: number; thickness: number; dashSize: number } | undefined {
+): EdgeLineStyle | undefined {
   if (!edge) return undefined;
-  const material = edge.material as LineMaterial;
+  return getLineMaterialStyle(edge.material as LineMaterial);
+}
+
+function getLineMaterialStyle(material: LineMaterial): EdgeLineStyle {
   return {
     color: material.color.getHex(),
     thickness: material.linewidth,
@@ -940,30 +998,165 @@ function getEdgeLineStyle(
   };
 }
 
+function applyLineMaterialStyle(
+  material: LineMaterial,
+  style: EdgeLineStyle,
+  line?: LineSegments2,
+): void {
+  const dashed = style.dashSize > 0;
+  if (dashed && line && !line.geometry.getAttribute("instanceDistanceStart")) {
+    line.computeLineDistances();
+  }
+  if (material.dashed !== dashed) material.needsUpdate = true;
+  material.color.setHex(style.color);
+  material.linewidth = style.thickness;
+  material.dashed = dashed;
+  material.dashSize = style.dashSize;
+  material.gapSize = style.dashSize;
+}
+
+function edgeStyleMatches(first: EdgeLineStyle, second: EdgeLineStyle): boolean {
+  return first.color === second.color &&
+    first.thickness === second.thickness &&
+    first.dashSize === second.dashSize;
+}
+
+function getPrimaryEdgeLines(group: THREE.Group): LineSegments2[] {
+  return group.children.filter((object): object is LineSegments2 =>
+    object instanceof LineSegments2 &&
+    object.userData.isEdgeLine &&
+    !object.userData.isSelectionHighlight &&
+    !object.userData.isHiddenStyleLine,
+  );
+}
+
+function syncHiddenStyleLine(group: THREE.Group, primary: LineSegments2): void {
+  const hiddenStyle = primary.userData.hiddenStyle as EdgeLineStyle;
+  const primaryMaterial = primary.material as LineMaterial;
+  const visibleStyle = getLineMaterialStyle(primaryMaterial);
+  updateEdgeVisibility(
+    primary,
+    visibleStyle.thickness,
+    group.userData.showSmoothEdges !== false,
+  );
+  const existing = primary.userData.hiddenStyleLine as LineSegments2 | undefined;
+  if (edgeStyleMatches(hiddenStyle, visibleStyle)) {
+    primaryMaterial.uniforms.edgeDepthBiasWidthScale.value = 1;
+    if (existing) {
+      group.remove(existing);
+      existing.geometry.dispose();
+      existing.material.dispose();
+      delete primary.userData.hiddenStyleLine;
+    }
+    return;
+  }
+
+  primaryMaterial.uniforms.edgeDepthBiasWidthScale.value = 1;
+  const line = existing ?? new LineSegments2(
+    primary.geometry.clone(),
+    createEdgeLineMaterial(
+      hiddenStyle,
+      group.userData.edgeDepthBias as EdgeDepthBiasUniform,
+      true,
+    ),
+  );
+  if (!existing) {
+    line.userData = { ...primary.userData, isHiddenStyleLine: true, primaryEdgeLineId: primary.uuid };
+    line.renderOrder = -1;
+    group.add(line);
+    primary.userData.hiddenStyleLine = line;
+  }
+  applyLineMaterialStyle(line.material as LineMaterial, hiddenStyle, line);
+  (line.material as LineMaterial).uniforms.edgeDepthBiasWidthScale.value =
+    visibleStyle.thickness > 0 && hiddenStyle.thickness > 0
+      ? visibleStyle.thickness / hiddenStyle.thickness
+      : 1;
+  const resolution = group.userData.edgeLineResolution as { width: number; height: number };
+  (line.material as LineMaterial).resolution.set(resolution.width, resolution.height);
+  updateEdgeVisibility(line, hiddenStyle.thickness, group.userData.showSmoothEdges !== false);
+}
+
+function refreshStyleEditedSelectionHighlights(group: THREE.Group): void {
+  const editedFaces = new Set<number>();
+  for (const line of getPrimaryEdgeLines(group)) {
+    if (edgeStyleMatches(
+      getLineMaterialStyle(line.material as LineMaterial),
+      line.userData.hiddenStyle as EdgeLineStyle,
+    )) continue;
+    const adjacentFaces: number[] = line.userData.faceIndices ?? [line.userData.faceIndex];
+    for (const faceIndex of adjacentFaces) editedFaces.add(faceIndex);
+  }
+  group.traverse((object) => {
+    if (!object.userData.isSelectionHighlight || object.userData.isEdgeSelectionHighlight) return;
+    object.userData.isStyleEdited = editedFaces.has(object.userData.faceIndex);
+    const material = object instanceof LineSegments2 ? object.material as LineMaterial : undefined;
+    updateEdgeVisibility(
+      object,
+      material?.linewidth ?? group.userData.edgeThickness ?? 1,
+      group.userData.showSmoothEdges !== false,
+    );
+  });
+}
+
+function updateFaceSelectionHighlightThickness(group: THREE.Group, edgeThickness: number): void {
+  const showSmoothEdges = group.userData.showSmoothEdges !== false;
+  group.traverse((object) => {
+    if (!object.userData.isSelectionHighlight ||
+        object.userData.isEdgeSelectionHighlight ||
+        object.userData.isBodyHidden ||
+        !(object instanceof LineSegments2)) return;
+    const thickness = getSelectionHighlightThickness(edgeThickness);
+    (object.material as LineMaterial).linewidth = thickness;
+    updateEdgeVisibility(object, thickness, showSmoothEdges);
+  });
+}
+
+function lineMatchesTargets(
+  object: LineSegments2,
+  faces: ReadonlySet<number>,
+  edges: ReadonlySet<number>,
+): boolean {
+  if (object.userData.isBodyHidden) return false;
+  if (faces.size === 0 && edges.size === 0) return true;
+  const adjacentFaces: number[] = object.userData.faceIndices ?? [object.userData.faceIndex];
+  return edges.has(object.userData.edgeIndex) ||
+    adjacentFaces.some((faceIndex) => faces.has(faceIndex));
+}
+
+function updateTargetEdgeStyle(
+  group: THREE.Group,
+  style: Partial<EdgeLineStyle>,
+  faceIndices: readonly number[],
+  edgeIndices: readonly number[],
+  visibility: EdgeVisibilityStyle,
+): void {
+  const faces = new Set(faceIndices);
+  const edges = new Set(edgeIndices);
+  for (const line of getPrimaryEdgeLines(group)) {
+    if (!lineMatchesTargets(line, faces, edges)) continue;
+    const material = line.material as LineMaterial;
+    const visibleStyle = getLineMaterialStyle(material);
+    const hiddenStyle = { ...(line.userData.hiddenStyle as EdgeLineStyle ?? visibleStyle) };
+    const nextVisible = { ...visibleStyle };
+    const nextHidden = { ...hiddenStyle };
+    if (visibility !== "hidden") Object.assign(nextVisible, style);
+    if (visibility !== "visible") Object.assign(nextHidden, style);
+    applyLineMaterialStyle(material, nextVisible, line);
+    line.userData.hiddenStyle = nextHidden;
+    syncHiddenStyleLine(group, line);
+  }
+  refreshStyleEditedSelectionHighlights(group);
+  setGeometryGroupEdgeSelection(group, [...group.userData.selectedEdgeIndices]);
+}
+
 export function setGeometryGroupEdgeColor(
   group: THREE.Group,
   color: number,
   faceIndices: readonly number[] = [],
   edgeIndices: readonly number[] = [],
+  visibility: EdgeVisibilityStyle = "both",
 ): void {
-  const faces = new Set(faceIndices);
-  const edges = new Set(edgeIndices);
-  const hasSelection = faces.size > 0 || edges.size > 0;
-  group.traverse((object) => {
-    if (
-      !(object instanceof THREE.Mesh) ||
-      !object.userData.isEdgeLine ||
-      object.userData.isSelectionHighlight
-    ) return;
-    if (object.userData.isBodyHidden) return;
-    if (hasSelection) {
-      const adjacentFaces: number[] = object.userData.faceIndices ??
-        [object.userData.faceIndex];
-      if (!edges.has(object.userData.edgeIndex) &&
-          !adjacentFaces.some((faceIndex) => faces.has(faceIndex))) return;
-    }
-    (object.material as LineMaterial).color.set(color);
-  });
+  updateTargetEdgeStyle(group, { color }, faceIndices, edgeIndices, visibility);
 }
 
 export function setGeometryGroupEdgeDashSize(
@@ -971,28 +1164,10 @@ export function setGeometryGroupEdgeDashSize(
   dashSize: number,
   faceIndices: readonly number[] = [],
   edgeIndices: readonly number[] = [],
+  visibility: EdgeVisibilityStyle = "both",
 ): void {
   const size = Math.max(Number.isFinite(dashSize) ? dashSize : 0, 0);
-  const faces = new Set(faceIndices);
-  const edges = new Set(edgeIndices);
-  const hasSelection = faces.size > 0 || edges.size > 0;
-  group.traverse((object) => {
-    if (!(object instanceof LineSegments2) ||
-        !object.userData.isEdgeLine || object.userData.isSelectionHighlight) return;
-    if (object.userData.isBodyHidden) return;
-    if (hasSelection) {
-      const adjacentFaces: number[] = object.userData.faceIndices ?? [object.userData.faceIndex];
-      if (!edges.has(object.userData.edgeIndex) &&
-          !adjacentFaces.some((faceIndex) => faces.has(faceIndex))) return;
-    }
-    if (size > 0 && !object.geometry.getAttribute("instanceDistanceStart")) {
-      object.computeLineDistances();
-    }
-    const material = object.material as LineMaterial;
-    material.dashed = size > 0;
-    material.dashSize = size;
-    material.gapSize = size;
-  });
+  updateTargetEdgeStyle(group, { dashSize: size }, faceIndices, edgeIndices, visibility);
 }
 
 export function getGeometryGroupEdgeDashSize(
@@ -1005,10 +1180,12 @@ export function getGeometryGroupEdgeDashSize(
   let size: number | undefined;
   group.traverse((object) => {
     if (size !== undefined || !(object instanceof LineSegments2) ||
-        !object.userData.isEdgeLine || object.userData.isSelectionHighlight) return;
+        !object.userData.isEdgeLine || object.userData.isSelectionHighlight ||
+        object.userData.isHiddenStyleLine) return;
     const adjacentFaces: number[] = object.userData.faceIndices ?? [object.userData.faceIndex];
     if (!edges.has(object.userData.edgeIndex) &&
         !adjacentFaces.some((faceIndex) => faces.has(faceIndex))) return;
+    if (object.userData.isBodyHidden) return;
     const material = object.material as LineMaterial;
     size = material.dashed ? material.dashSize : 0;
   });
@@ -1019,6 +1196,7 @@ export function setGeometryGroupEdgeThickness(
   group: THREE.Group,
   edgeThickness: number,
   edgeIndices: readonly number[] = [],
+  visibility: EdgeVisibilityStyle = "both",
 ): void {
   const clampedThickness = Math.max(
     Number.isFinite(edgeThickness) ? edgeThickness : 0,
@@ -1026,78 +1204,32 @@ export function setGeometryGroupEdgeThickness(
   );
   const overrides = group.userData.edgeThicknessOverrides as Map<number, number>;
   if (edgeIndices.length > 0) {
-    const selectedEdges = new Set(edgeIndices);
-    const hiddenEdgeIndices = new Set<number>();
-    group.traverse((object) => {
-      if (
-        object.userData.isTopologicalEdgeLine &&
-        selectedEdges.has(object.userData.edgeIndex) &&
-        object.userData.isBodyHidden
-      ) {
-        hiddenEdgeIndices.add(object.userData.edgeIndex);
-      }
-    });
-    for (const edgeIndex of edgeIndices) {
-      if (!hiddenEdgeIndices.has(edgeIndex)) {
-        overrides.set(edgeIndex, clampedThickness);
-      }
-    }
-    group.traverse((object) => {
-      if (
-        !(object instanceof THREE.Mesh) ||
-        !object.userData.isTopologicalEdgeLine ||
-        !selectedEdges.has(object.userData.edgeIndex) ||
-        object.userData.isBodyHidden
-      ) return;
-      (object.material as LineMaterial).linewidth = clampedThickness;
-      updateEdgeVisibility(
-        object,
-        clampedThickness,
-        group.userData.showSmoothEdges !== false,
-      );
-    });
-    setGeometryGroupEdgeSelection(
-      group,
-      Array.from(group.userData.selectedEdgeIndices as Set<number>),
+    const visibleEdgeIndices = new Set(
+      getPrimaryEdgeLines(group)
+        .filter((line) => !line.userData.isBodyHidden &&
+          edgeIndices.includes(line.userData.edgeIndex as number))
+        .map((line) => line.userData.edgeIndex as number),
     );
+    if (visibility !== "hidden") {
+      for (const edgeIndex of visibleEdgeIndices) overrides.set(edgeIndex, clampedThickness);
+    }
+    updateTargetEdgeStyle(group, { thickness: clampedThickness }, [], edgeIndices, visibility);
     return;
   }
 
-  const hiddenOverrides = new Map<number, number>();
-  group.traverse((object) => {
-    if (
-      !(object instanceof THREE.Mesh) ||
-      !object.userData.isTopologicalEdgeLine ||
-      !object.userData.isBodyHidden
-    ) {
-      return;
+  if (visibility === "both") {
+    const hiddenOverrides = new Map<number, number>();
+    for (const line of getPrimaryEdgeLines(group)) {
+      if (!line.userData.isBodyHidden || !line.userData.isTopologicalEdgeLine) continue;
+      const edgeIndex = line.userData.edgeIndex as number;
+      hiddenOverrides.set(edgeIndex, overrides.get(edgeIndex) ?? (line.material as LineMaterial).linewidth);
     }
-    const edgeIndex = object.userData.edgeIndex as number;
-    hiddenOverrides.set(
-      edgeIndex,
-      overrides.get(edgeIndex) ?? (object.material as LineMaterial).linewidth,
-    );
-  });
-  group.userData.edgeThickness = clampedThickness;
-  overrides.clear();
-  for (const [edgeIndex, thickness] of hiddenOverrides) {
-    overrides.set(edgeIndex, thickness);
+    group.userData.edgeThickness = clampedThickness;
+    overrides.clear();
+    for (const [edgeIndex, thickness] of hiddenOverrides) overrides.set(edgeIndex, thickness);
   }
-  const showSmoothEdges = group.userData.showSmoothEdges !== false;
-  group.traverse((object) => {
-    if (
-      !(object instanceof THREE.Mesh) ||
-      !object.userData.isEdgeLine ||
-      object.userData.isBodyHidden
-    ) return;
-    const material = object.material as LineMaterial;
-    const isSelectedHighlight = object.userData.isSelectionHighlight === true;
-    const newLineWidth = isSelectedHighlight
-      ? getSelectionHighlightThickness(clampedThickness)
-      : clampedThickness;
-    material.linewidth = newLineWidth;
-    updateEdgeVisibility(object, newLineWidth, showSmoothEdges);
-  });
+  updateTargetEdgeStyle(group, { thickness: clampedThickness }, [], [], visibility);
+  if (visibility === "both") updateFaceSelectionHighlightThickness(group, clampedThickness);
 }
 
 export function setGeometryGroupEdgeSelection(
@@ -1169,7 +1301,7 @@ export function setGeometryGroupEdgeSelection(
     highlight.userData.bodyIndex = highlightData.bodyIndex;
     highlight.userData.isBodyHidden =
       (group.userData.hiddenBodies as Set<number> | undefined)?.has(highlightData.bodyIndex) ?? false;
-    highlight.layers.set(SELECTION_HIGHLIGHT_LAYER);
+    highlight.layers.set(EDGE_SELECTION_HIGHLIGHT_LAYER);
     highlight.renderOrder = 2;
     updateEdgeVisibility(
       highlight,
@@ -1491,6 +1623,14 @@ export function renderSceneWithDepthPrepass(
   geometryGroup?: THREE.Group,
   clearPrepassDepth = false,
 ): void {
+  const hasSplitEdgeStyles = geometryGroup?.children.some((object) =>
+    object.userData.isHiddenStyleLine === true,
+  ) ?? false;
+  if (hasSplitEdgeStyles && geometryGroup) {
+    renderSceneWithSplitEdgeStyles(renderer, scene, camera, geometryGroup);
+    return;
+  }
+
   renderer.clear(true, true, true);
 
   if (!geometryGroup) {
@@ -1545,6 +1685,110 @@ export function renderSceneWithDepthPrepass(
   renderer.render(scene, camera);
 }
 
+function renderSceneWithSplitEdgeStyles(
+  renderer: Pick<THREE.WebGLRenderer, "clear" | "render">,
+  scene: THREE.Scene,
+  camera: THREE.Camera,
+  group: THREE.Group,
+): void {
+  const visibility = new Map<THREE.Object3D, boolean>();
+  const depthWrites = new Map<THREE.Material, boolean>();
+  const background = scene.background;
+  const setLineVisibility = (predicate: (object: THREE.Object3D) => boolean) => {
+    group.traverse((object) => {
+      if (!object.userData.isEdgeLine) return;
+      if (!visibility.has(object)) visibility.set(object, object.visible);
+      object.visible = visibility.get(object)! && predicate(object);
+    });
+  };
+  const setFaceVisibility = (visible: boolean) => {
+    group.traverse((object) => {
+      if (!(object instanceof THREE.Mesh) || object.userData.isEdgeLine) return;
+      if (!visibility.has(object)) visibility.set(object, object.visible);
+      object.visible = visibility.get(object)! && visible;
+    });
+  };
+  const setLineDepthWrites = (enabled: boolean) => {
+    group.traverse((object) => {
+      if (!object.userData.isEdgeLine || !(object instanceof LineSegments2)) return;
+      const material = object.material as LineMaterial;
+      if (!depthWrites.has(material)) depthWrites.set(material, material.depthWrite);
+      material.depthWrite = enabled;
+    });
+  };
+  const setFaceMaterialsForDepth = () => {
+    group.traverse((object) => {
+      if (!(object instanceof THREE.Mesh) || object.userData.isEdgeLine) return;
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      for (const material of materials) {
+        if (depthWrites.has(material)) continue;
+        depthWrites.set(material, material.depthWrite);
+        material.colorWrite = false;
+        material.depthWrite = true;
+        material.transparent = false;
+      }
+    });
+  };
+  const materialStates = new Map<THREE.Material, {
+    colorWrite: boolean;
+    depthWrite: boolean;
+    transparent: boolean;
+  }>();
+  const cameraLayers = camera.layers.mask;
+  group.traverse((object) => {
+    if (!(object instanceof THREE.Mesh) || object.userData.isEdgeLine) return;
+    const materials = Array.isArray(object.material) ? object.material : [object.material];
+    for (const material of materials) {
+      materialStates.set(material, {
+        colorWrite: material.colorWrite,
+        depthWrite: material.depthWrite,
+        transparent: material.transparent,
+      });
+    }
+  });
+
+  try {
+    renderer.clear(true, true, true);
+    setLineVisibility(() => false);
+    renderer.render(scene, camera);
+
+    renderer.clear(false, true, false);
+    setFaceMaterialsForDepth();
+    scene.background = null;
+    renderer.render(scene, camera);
+
+    for (const [material, state] of materialStates) {
+      material.colorWrite = state.colorWrite;
+      material.depthWrite = state.depthWrite;
+      material.transparent = state.transparent;
+    }
+
+    setLineVisibility((object) => object.userData.isEdgeSelectionHighlight === true);
+    setFaceVisibility(false);
+    camera.layers.enable(EDGE_SELECTION_HIGHLIGHT_LAYER);
+    renderer.render(scene, camera);
+    camera.layers.mask = cameraLayers;
+
+    setLineVisibility((object) => object.userData.isHiddenStyleLine === true);
+    setLineDepthWrites(false);
+    renderer.render(scene, camera);
+
+    setLineVisibility((object) => object.userData.isHiddenStyleLine !== true &&
+      !object.userData.isSelectionHighlight);
+    renderer.render(scene, camera);
+  } finally {
+    scene.background = background;
+    camera.layers.mask = cameraLayers;
+    for (const [object, visible] of visibility) object.visible = visible;
+    for (const [material, depthWrite] of depthWrites) material.depthWrite = depthWrite;
+    for (const [material, state] of materialStates) {
+      material.colorWrite = state.colorWrite;
+      material.depthWrite = state.depthWrite;
+      material.transparent = state.transparent;
+    }
+  }
+}
+
 export function renderSceneWithOutlines(
   renderer: Pick<THREE.WebGLRenderer, "clear" | "render">,
   scene: THREE.Scene,
@@ -1554,8 +1798,12 @@ export function renderSceneWithOutlines(
   clearPrepassDepth = false,
 ): void {
   const cameraLayers = camera.layers.mask;
+  const hasSplitEdgeStyles = geometryGroup?.children.some((object) =>
+    object.userData.isHiddenStyleLine === true,
+  ) ?? false;
   try {
     camera.layers.disable(SELECTION_HIGHLIGHT_LAYER);
+    camera.layers.disable(EDGE_SELECTION_HIGHLIGHT_LAYER);
     renderSceneWithDepthPrepass(renderer, scene, camera, geometryGroup, clearPrepassDepth);
     renderOutlines();
 
@@ -1567,6 +1815,7 @@ export function renderSceneWithOutlines(
     try {
       scene.background = null;
       camera.layers.set(SELECTION_HIGHLIGHT_LAYER);
+      if (!hasSplitEdgeStyles) camera.layers.enable(EDGE_SELECTION_HIGHLIGHT_LAYER);
       renderer.render(scene, camera);
     } finally {
       scene.background = background;
@@ -1624,10 +1873,10 @@ export function createStepRenderer(
   setBackgroundColor(color: number): void;
   setFaceColor(color: number, faceIndices: readonly number[]): void;
   getFaceStyle(faceIndex: number): { color: number; opacity: number } | undefined;
-  getFaceEdgeStyle(faceIndex: number): { color: number; thickness: number; dashSize: number } | undefined;
-  setEdgeColor(color: number, faceIndices: readonly number[], edgeIndices: readonly number[]): void;
-  getEdgeStyle(edgeIndex: number): { color: number; thickness: number; dashSize: number } | undefined;
-  setEdgeDashSize(size: number, faceIndices: readonly number[], edgeIndices: readonly number[]): void;
+  getFaceEdgeStyle(faceIndex: number, visibility?: Exclude<EdgeVisibilityStyle, "both">): EdgeLineStyle | undefined;
+  setEdgeColor(color: number, faceIndices: readonly number[], edgeIndices: readonly number[], visibility?: EdgeVisibilityStyle): void;
+  getEdgeStyle(edgeIndex: number, visibility?: Exclude<EdgeVisibilityStyle, "both">): EdgeLineStyle | undefined;
+  setEdgeDashSize(size: number, faceIndices: readonly number[], edgeIndices: readonly number[], visibility?: EdgeVisibilityStyle): void;
   getEdgeDashSize(faceIndices: readonly number[], edgeIndices: readonly number[]): number | undefined;
   setFaceOpacity(opacity: number, faceIndices: readonly number[]): void;
   fitToView(): void;
@@ -1636,7 +1885,7 @@ export function createStepRenderer(
   setViewState(state: ViewState): void;
   setShadingMode(shadingMode: ShadingMode): void;
   setShadingIntensity(intensity: number, bodyIndices?: readonly number[]): void;
-  setEdgeThickness(edgeThickness: number, edgeIndices?: readonly number[]): void;
+  setEdgeThickness(edgeThickness: number, edgeIndices?: readonly number[], visibility?: EdgeVisibilityStyle): void;
   setEdgeDepthBias(bias: number): void;
   setOutlineDepthBias(bias: number): void;
   setShowSmoothEdges(showSmoothEdges: boolean): void;
@@ -1838,15 +2087,25 @@ export function createStepRenderer(
     if (geometryGroup) setGeometryGroupFaceColor(geometryGroup, color, new Set(faceIndices));
   };
 
-  const setEdgeColor = (color: number, faceIndices: readonly number[], edgeIndices: readonly number[]) => {
-    if (geometryGroup) setGeometryGroupEdgeColor(geometryGroup, color, faceIndices, edgeIndices);
+  const setEdgeColor = (
+    color: number,
+    faceIndices: readonly number[],
+    edgeIndices: readonly number[],
+    visibility: EdgeVisibilityStyle = "both",
+  ) => {
+    if (geometryGroup) setGeometryGroupEdgeColor(geometryGroup, color, faceIndices, edgeIndices, visibility);
   };
 
-  const setEdgeDashSize = (size: number, faceIndices: readonly number[], edgeIndices: readonly number[]) => {
-    if (faceIndices.length === 0 && edgeIndices.length === 0) {
+  const setEdgeDashSize = (
+    size: number,
+    faceIndices: readonly number[],
+    edgeIndices: readonly number[],
+    visibility: EdgeVisibilityStyle = "both",
+  ) => {
+    if (visibility === "both" && faceIndices.length === 0 && edgeIndices.length === 0) {
       edgeDashSize = Math.max(Number.isFinite(size) ? size : 0, 0);
     }
-    if (geometryGroup) setGeometryGroupEdgeDashSize(geometryGroup, size, faceIndices, edgeIndices);
+    if (geometryGroup) setGeometryGroupEdgeDashSize(geometryGroup, size, faceIndices, edgeIndices, visibility);
   };
 
   const getEdgeDashSize = (faceIndices: readonly number[], edgeIndices: readonly number[]) =>
@@ -1859,10 +2118,11 @@ export function createStepRenderer(
   const setEdgeThickness = (
     nextEdgeThickness: number,
     edgeIndices?: readonly number[],
+    visibility: EdgeVisibilityStyle = "both",
   ) => {
-    if (edgeIndices && edgeIndices.length > 0) {
+    if (edgeIndices && edgeIndices.length > 0 || visibility !== "both") {
       if (geometryGroup) {
-        setGeometryGroupEdgeThickness(geometryGroup, nextEdgeThickness, edgeIndices);
+        setGeometryGroupEdgeThickness(geometryGroup, nextEdgeThickness, edgeIndices, visibility);
       }
       return;
     }
@@ -2079,9 +2339,10 @@ export function createStepRenderer(
     setBackgroundColor: (color) => background.set(color),
     setFaceColor,
     getFaceStyle: (faceIndex) => geometryGroup ? getGeometryGroupFaceStyle(geometryGroup, faceIndex) : undefined,
-    getFaceEdgeStyle: (faceIndex) => geometryGroup ? getGeometryGroupFaceEdgeStyle(geometryGroup, faceIndex) : undefined,
+    getFaceEdgeStyle: (faceIndex, visibility) =>
+      geometryGroup ? getGeometryGroupFaceEdgeStyle(geometryGroup, faceIndex, visibility) : undefined,
     setEdgeColor,
-    getEdgeStyle: (edgeIndex) => geometryGroup ? getGeometryGroupEdgeStyle(geometryGroup, edgeIndex) : undefined,
+    getEdgeStyle: (edgeIndex, visibility) => geometryGroup ? getGeometryGroupEdgeStyle(geometryGroup, edgeIndex, visibility) : undefined,
     setEdgeDashSize,
     getEdgeDashSize,
     setFaceOpacity,
