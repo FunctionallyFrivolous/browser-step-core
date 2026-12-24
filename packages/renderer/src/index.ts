@@ -13,6 +13,8 @@ import {
 import { BodySilhouettePass, type BodyOutlineStyle } from "./body-silhouette.ts";
 import { BodyOutlineLines } from "./body-outline-lines.ts";
 import { OutlineVisibility, type OutlineTriangle } from "./outline-visibility.ts";
+import { classifyEdgeVisibility, type EdgeVisibilityRequest, type EdgeVisibilityResult } from "./edge-visibility.ts";
+import { EdgeVisibilityWorker } from "./edge-visibility-scheduler.ts";
 import { capturePng, pngOutlineScale } from "./png.ts";
 import type { CameraProjection, StyleState, ViewState } from "@browser-step/core";
 
@@ -1705,12 +1707,13 @@ export function renderSceneWithDepthPrepass(
   geometryGroup?: THREE.Group,
   clearPrepassDepth = false,
   updateStyledEdges = true,
+  worker?: EdgeVisibilityWorker,
 ): void {
   const hasSplitEdgeStyles = geometryGroup?.children.some((object) =>
     object.userData.isHiddenStyleLine === true,
   ) ?? false;
   if (hasSplitEdgeStyles && geometryGroup) {
-    renderSceneWithSplitEdgeStyles(renderer, scene, camera, geometryGroup, updateStyledEdges);
+    renderSceneWithSplitEdgeStyles(renderer, scene, camera, geometryGroup, updateStyledEdges, worker);
     return;
   }
 
@@ -1772,6 +1775,7 @@ function updateSplitEdgeStyleGeometry(
   group: THREE.Group,
   camera: THREE.Camera,
   allowUpdate: boolean,
+  worker?: EdgeVisibilityWorker,
 ): boolean {
   if (!allowUpdate) {
     for (const primary of getPrimaryEdgeLines(group)) {
@@ -1799,6 +1803,7 @@ function updateSplitEdgeStyleGeometry(
     faces.push(object);
   });
   const viewKey = JSON.stringify([
+    group.uuid,
     camera.matrixWorld.elements,
     camera.projectionMatrix.elements,
     group.matrixWorld.elements,
@@ -1807,74 +1812,102 @@ function updateSplitEdgeStyleGeometry(
       return [
         face.uuid,
         face.geometry.uuid,
+        face.matrixWorld.elements,
         positions instanceof THREE.InterleavedBufferAttribute
           ? positions.data.version
           : positions?.version,
         face.geometry.getIndex()?.version,
       ];
     }),
+    getPrimaryEdgeLines(group).filter((line) => line.userData.hiddenStyleLine).map((line) => line.uuid),
   ]);
   if (viewKey === group.userData.edgeStyleVisibilityViewKey) return true;
 
+  if (worker) {
+    const results = worker.get(viewKey, () => createEdgeVisibilityRequest(viewKey, faces, camera, group));
+    if (!results) {
+      updateSplitEdgeStyleGeometry(group, camera, false);
+      return false;
+    }
+    applyEdgeVisibilityResults(group, results);
+    group.userData.edgeStyleVisibilityViewKey = viewKey;
+    return true;
+  }
+
   const visibility = new OutlineVisibility(faces, camera, group);
+  const results: EdgeVisibilityResult[] = [];
   for (const primary of getPrimaryEdgeLines(group)) {
     const hiddenLine = primary.userData.hiddenStyleLine as LineSegments2 | undefined;
     const edgePositions = primary.userData.edgePolylinePositions as Float32Array | undefined;
     if (!hiddenLine || !edgePositions) continue;
 
-    const visiblePositions: number[] = [];
-    const visibleDistances: number[] = [];
-    const hiddenPositions: number[] = [];
-    const hiddenDistances: number[] = [];
-    let pathDistance = 0;
     const topologicalEdges = group.userData.topologicalEdges as Map<number, TopologicalEdge>;
     const incident = topologicalEdges.get(primary.userData.edgeIndex)?.incidentTriangles ?? [];
-    const appendInterval = (
-      positions: number[],
-      distances: number[],
-      start: THREE.Vector3,
-      end: THREE.Vector3,
-      segmentDistance: number,
-      intervalStart: number,
-      intervalEnd: number,
-    ) => {
-      if (intervalEnd - intervalStart <= 1e-8) return;
-      const first = start.clone().lerp(end, intervalStart);
-      const last = start.clone().lerp(end, intervalEnd);
-      positions.push(first.x, first.y, first.z, last.x, last.y, last.z);
-      distances.push(
-        pathDistance + segmentDistance * intervalStart,
-        pathDistance + segmentDistance * intervalEnd,
-      );
-    };
-
-    for (let offset = 0; offset + 5 < edgePositions.length; offset += 3) {
-      const start = new THREE.Vector3().fromArray(edgePositions, offset);
-      const end = new THREE.Vector3().fromArray(edgePositions, offset + 3);
-      const segmentDistance = start.distanceTo(end);
-      const intervals = visibility.visibleIntervals(start, end, incident);
-      let cursor = 0;
-      for (const [intervalStart, intervalEnd] of intervals) {
-        appendInterval(
-          hiddenPositions, hiddenDistances, start, end, segmentDistance, cursor, intervalStart,
-        );
-        appendInterval(
-          visiblePositions, visibleDistances, start, end, segmentDistance, intervalStart, intervalEnd,
-        );
-        cursor = Math.max(cursor, intervalEnd);
-      }
-      appendInterval(
-        hiddenPositions, hiddenDistances, start, end, segmentDistance, cursor, 1,
-      );
-      pathDistance += segmentDistance;
-    }
-
-    setEdgeLinePositions(primary, visiblePositions, visibleDistances);
-    setEdgeLinePositions(hiddenLine, hiddenPositions, hiddenDistances);
-    primary.userData.isEdgeVisibilitySplit = true;
+    results.push(classifyEdgeVisibility(visibility, primary.uuid, edgePositions, incident));
   }
+  applyEdgeVisibilityResults(group, results);
   group.userData.edgeStyleVisibilityViewKey = viewKey;
   return true;
+}
+
+function applyEdgeVisibilityResults(group: THREE.Group, results: EdgeVisibilityResult[]): void {
+  const lines = new Map(getPrimaryEdgeLines(group).map((line) => [line.uuid, line]));
+  for (const result of results) {
+    const primary = lines.get(result.id);
+    const hiddenLine = primary?.userData.hiddenStyleLine as LineSegments2 | undefined;
+    if (!primary || !hiddenLine) continue;
+    setEdgeLinePositions(primary, result.visiblePositions, result.visibleDistances);
+    setEdgeLinePositions(hiddenLine, result.hiddenPositions, result.hiddenDistances);
+    primary.userData.isEdgeVisibilitySplit = true;
+  }
+}
+
+function createEdgeVisibilityRequest(
+  key: string, faces: THREE.Mesh[], camera: THREE.Camera, group: THREE.Group,
+): EdgeVisibilityRequest {
+  const topologicalEdges = group.userData.topologicalEdges as Map<number, TopologicalEdge>;
+  return {
+    key,
+    perspective: camera instanceof THREE.PerspectiveCamera,
+    cameraWorld: camera.matrixWorld.toArray(),
+    projection: camera.projectionMatrix.toArray(),
+    groupWorld: group.matrixWorld.toArray(),
+    faces: faces.map((face) => {
+      const positions = face.geometry.getAttribute("position");
+      const indices = face.geometry.getIndex();
+      const values = positions instanceof THREE.BufferAttribute && positions.itemSize === 3 &&
+        !positions.normalized && positions.array instanceof Float32Array
+        ? positions.array
+        : new Float32Array(positions.count * 3);
+      if (values !== positions.array) {
+        for (let i = 0; i < positions.count; i++) {
+          values[i * 3] = positions.getX(i);
+          values[i * 3 + 1] = positions.getY(i);
+          values[i * 3 + 2] = positions.getZ(i);
+        }
+      }
+      return {
+        id: face.uuid,
+        positions: values,
+        indices: indices
+          ? indices.array instanceof Uint32Array
+            ? indices.array
+            : Uint32Array.from({ length: indices.count }, (_, i) => indices.getX(i))
+          : null,
+        world: face.matrixWorld.toArray(),
+      };
+    }),
+    edges: getPrimaryEdgeLines(group).flatMap((line) => {
+      const positions = line.userData.edgePolylinePositions as Float32Array | undefined;
+      if (!line.userData.hiddenStyleLine || !positions) return [];
+      return [{
+        id: line.uuid,
+        positions,
+        incident: (topologicalEdges.get(line.userData.edgeIndex)?.incidentTriangles ?? [])
+          .map(({ face, index }) => ({ faceId: face.uuid, index })),
+      }];
+    }),
+  };
 }
 
 function renderSceneWithSplitEdgeStyles(
@@ -1883,11 +1916,13 @@ function renderSceneWithSplitEdgeStyles(
   camera: THREE.Camera,
   group: THREE.Group,
   allowVisibilityUpdate: boolean,
+  worker?: EdgeVisibilityWorker,
 ): void {
   const visibilityIsCurrent = updateSplitEdgeStyleGeometry(
     group,
     camera,
     allowVisibilityUpdate,
+    worker,
   );
   const visibility = new Map<THREE.Object3D, boolean>();
   const depthWrites = new Map<THREE.Material, boolean>();
@@ -2010,6 +2045,7 @@ export function renderSceneWithOutlines(
   renderOutlines: () => void,
   clearPrepassDepth = false,
   updateStyledEdges = true,
+  worker?: EdgeVisibilityWorker,
 ): void {
   const cameraLayers = camera.layers.mask;
   const hasSplitEdgeStyles = geometryGroup?.children.some((object) =>
@@ -2025,6 +2061,7 @@ export function renderSceneWithOutlines(
       geometryGroup,
       clearPrepassDepth,
       updateStyledEdges,
+      worker,
     );
     renderOutlines();
 
@@ -2128,6 +2165,13 @@ export function createStepRenderer(
   container.append(renderer.domElement);
   const silhouettePass = new BodySilhouettePass();
   const outlineLines = new BodyOutlineLines();
+  let visibilityWorker: Worker | undefined;
+  try {
+    visibilityWorker = new Worker(new URL("./edge-visibility-worker.ts", import.meta.url), { type: "module" });
+  } catch {
+    visibilityWorker = undefined;
+  }
+  const edgeVisibilityWorker = new EdgeVisibilityWorker(visibilityWorker);
 
   scene.add(new THREE.HemisphereLight(0xffffff, 0x596575, 2));
   const light = new THREE.DirectionalLight(0xffffff, 2);
@@ -2207,7 +2251,7 @@ export function createStepRenderer(
     onViewChange(getCameraViewState(camera, controls.target));
   };
 
-  const render = (transparent = false, lineScale = 1, updateStyledEdges = true) => {
+  const render = (transparent = false, lineScale = 1, updateStyledEdges = true, worker?: EdgeVisibilityWorker) => {
     renderWithSelectionColors(geometryGroup, () => {
       const size = renderer.getSize(new THREE.Vector2());
       outlineLines.update(camera, size.x, size.y);
@@ -2215,7 +2259,7 @@ export function createStepRenderer(
       try {
         renderSceneWithOutlines(renderer, scene, camera, geometryGroup, () => {
           silhouettePass.render(renderer, camera, renderer.getPixelRatio() * outlineScale, lineScale * outlineScale, 1 / outlineScale, false);
-        }, transparent, updateStyledEdges);
+        }, transparent, updateStyledEdges, worker);
       } finally {
         outlineLines.detach();
       }
@@ -2226,7 +2270,7 @@ export function createStepRenderer(
     controls.update();
     const updateStyledEdges = !cameraGestureActive;
     onViewChange(getCameraViewState(camera, controls.target));
-    render(false, 1, updateStyledEdges);
+    render(false, 1, updateStyledEdges, edgeVisibilityWorker);
     animationFrame = window.requestAnimationFrame(draw);
   };
 
@@ -2613,6 +2657,7 @@ export function createStepRenderer(
       renderer.domElement.removeEventListener("click", handleCanvasClick);
       window.removeEventListener("keydown", handleKeyDown);
       controls.dispose();
+      edgeVisibilityWorker.dispose();
       silhouettePass.dispose();
       outlineLines.dispose();
       if (geometryGroup) disposeGeometryGroup(geometryGroup);
