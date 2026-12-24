@@ -214,6 +214,7 @@ test("outline widths retain their live-view cap when export pixels are scaled", 
   assert.equal(pass.lines.get(1).material.linewidth, 3);
   assert.equal(pass.lines.get(2).material.linewidth, 3);
   assert.equal(pass.lines.get(2).material.dashSize, 2);
+  assert.match(pass.lines.get(2).material.fragmentShader, /float capDistance = gapDistance \/ max\( distancePerPixel \* linewidth \* 0\.5/);
   pass.dispose();
 });
 

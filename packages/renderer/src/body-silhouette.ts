@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
-import { DEFAULT_OUTLINE_DEPTH_BIAS } from "./edge-depth-bias.ts";
+import { addRoundDashCaps, DEFAULT_OUTLINE_DEPTH_BIAS } from "./edge-depth-bias.ts";
 import { traceOutlineContours } from "./outline-contours.ts";
 
 export interface BodyOutlineStyle {
@@ -595,6 +595,7 @@ export class BodySilhouettePass {
       depthWrite: false,
       transparent: true,
     });
+    addRoundDashCaps(material);
     material.resolution.set(this.target.width / pixelRatio, this.target.height / pixelRatio);
     material.customProgramCacheKey = () => silhouette ? "silhouette" : "outline-owner";
     material.onBeforeCompile = (shader) => {

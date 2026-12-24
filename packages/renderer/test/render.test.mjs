@@ -1565,6 +1565,9 @@ test("styles dashes on selected edges, faces, bodies and visible bodies", () => 
   const sizes = () => lines.map(({ material }) => material.dashed ? material.dashSize : 0);
 
   setGeometryGroupEdgeDashSize(group, 2, [], [0]);
+  assert.match(lines[0].material.fragmentShader, /float dashPhase = mod\( vLineDistance \+ dashOffset, dashSize \+ gapSize \)/);
+  assert.match(lines[0].material.fragmentShader, /length\( vec2\( dFdx\( vLineDistance \), dFdy\( vLineDistance \) \) \)/);
+  assert.match(lines[0].material.fragmentShader, /dot\( vec2\( vUv\.x, capDistance \), vec2\( vUv\.x, capDistance \) \) > 1\.0/);
   assert.deepEqual(sizes(), [2, 0, 0, 0]);
   assert.equal(getGeometryGroupEdgeDashSize(group, [], [0]), 2);
   const starts = lines[0].geometry.getAttribute("instanceDistanceStart");
