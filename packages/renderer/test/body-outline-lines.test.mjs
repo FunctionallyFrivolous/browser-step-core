@@ -86,6 +86,14 @@ test("regular edges and body outlines use independent depth bias values", () => 
   outlines.dispose();
 });
 
+test("dashed body outlines use round dash caps", () => {
+  const { group, camera, outlines } = fixture();
+  outlines.update(camera, 800, 600);
+  outlines.attach();
+  assert.match(outline(group).material.fragmentShader, /float capDistance = gapDistance \/ max\( distancePerPixel \* linewidth \* 0\.5/);
+  outlines.dispose();
+});
+
 test("outlines are body-space lines with model-space dash distances", () => {
   const { group, camera, outlines } = fixture();
   const edgeDepthBias = { value: 1.25 };

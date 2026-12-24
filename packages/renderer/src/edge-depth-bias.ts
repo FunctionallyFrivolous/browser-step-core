@@ -20,12 +20,29 @@ interface DepthBiasedLineOptions {
   depthFunc?: THREE.DepthModes;
 }
 
+export function addRoundDashCaps(material: LineMaterial): void {
+  material.fragmentShader = material.fragmentShader.replace(
+    `if ( vUv.y < - 1.0 || vUv.y > 1.0 ) discard; // discard endcaps
+
+				if ( mod( vLineDistance + dashOffset, dashSize + gapSize ) > dashSize ) discard; // todo - FIX`,
+    `float dashPhase = mod( vLineDistance + dashOffset, dashSize + gapSize );
+    float distancePerPixel = length( vec2( dFdx( vLineDistance ), dFdy( vLineDistance ) ) );
+    if ( vUv.y < -1.0 || vUv.y > 1.0 ) discard;
+    if ( dashPhase > dashSize ) {
+      float gapDistance = min( dashPhase - dashSize, dashSize + gapSize - dashPhase );
+      float capDistance = gapDistance / max( distancePerPixel * linewidth * 0.5, 1e-10 );
+      if ( dot( vec2( vUv.x, capDistance ), vec2( vUv.x, capDistance ) ) > 1.0 ) discard;
+    }`,
+  );
+}
+
 export function createDepthBiasedLineMaterial(
   options: DepthBiasedLineOptions,
   edgeDepthBias: EdgeDepthBiasUniform,
   widthIndependentBias = false,
 ): LineMaterial {
   const material = new LineMaterial(options);
+  addRoundDashCaps(material);
   material.uniforms.edgeDepthBias = edgeDepthBias;
   if (widthIndependentBias) {
     material.uniforms.edgeDepthBiasWidthScale = { value: 1 };
